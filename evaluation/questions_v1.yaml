@@ -33,83 +33,83 @@ questions:
   # ---- LAB-42: questions 1–10, all ANSWERABLE ----
   - id: Q001
     batch: LAB-42
-    question: ""
+    question: "What are the aims and objectives of this research?"
     expected_type: ANSWERABLE
-    gold_pages: []
-    expected_answer_summary: ""
-    notes: ""
+    gold_pages: ["6", "7"]
+    expected_answer_summary: "Study al-adl in the Quran and in Nursi's Risale-i Nur, map its semantic field with Izutsu's method, and trace how the notion changes across Nursi's writings."
+    notes: "Drafted by Hermes from the indexed thesis chunks; Matt to review."
 
   - id: Q002
     batch: LAB-42
-    question: ""
+    question: "Which research methods does the thesis use?"
     expected_type: ANSWERABLE
-    gold_pages: []
-    expected_answer_summary: ""
-    notes: ""
+    gold_pages: ["9", "10"]
+    expected_answer_summary: "Textual analysis of Nursi's works, contextual analysis against Islamic and Western thinkers, interviews with Nursi experts, and Izutsu's semantic method."
+    notes: "Drafted by Hermes from the indexed thesis chunks; Matt to review."
 
   - id: Q003
     batch: LAB-42
-    question: ""
+    question: "How many times does the root a-d-l occur in the Quran?"
     expected_type: ANSWERABLE
-    gold_pages: []
-    expected_answer_summary: ""
-    notes: ""
+    gold_pages: ["28"]
+    expected_answer_summary: "28 times in 24 verses, mostly in Madani verses."
+    notes: "Drafted by Hermes from the indexed thesis chunks; Matt to review."
 
   - id: Q004
     batch: LAB-42
-    question: ""
+    question: "How is the root a-d-l used in pre-Islamic (Jahili) poetry?"
     expected_type: ANSWERABLE
-    gold_pages: []
-    expected_answer_summary: ""
-    notes: ""
+    gold_pages: ["32", "33"]
+    expected_answer_summary: "Both as weighing affairs with right and true scales, and as swerving from the right path."
+    notes: "Drafted by Hermes from the indexed thesis chunks; Matt to review."
 
   - id: Q005
     batch: LAB-42
-    question: ""
+    question: "In which Quranic verses does adl mean ransom or compensation?"
     expected_type: ANSWERABLE
-    gold_pages: []
-    expected_answer_summary: ""
-    notes: ""
+    gold_pages: ["33", "34"]
+    expected_answer_summary: "Al-Baqarah 2:48 and 2:123 and al-Anam 6:70, where no compensation is accepted on the Day of Judgement."
+    notes: "Drafted by Hermes from the indexed thesis chunks; Matt to review."
 
   - id: Q006
     batch: LAB-42
-    question: ""
+    question: "How are al-haqq, al-qist and al-adl related to each other?"
     expected_type: ANSWERABLE
-    gold_pages: []
-    expected_answer_summary: ""
-    notes: ""
+    gold_pages: ["69"]
+    expected_answer_summary: "They overlap: al-haqq is the widest, it contains al-qist, and al-qist contains al-adl."
+    notes: "Drafted by Hermes from the indexed thesis chunks; Matt to review."
 
   - id: Q007
     batch: LAB-42
-    question: ""
+    question: "How often, and in which forms, does the root w-z-n of al-mizan appear in the Quran?"
     expected_type: ANSWERABLE
-    gold_pages: []
-    expected_answer_summary: ""
-    notes: ""
+    gold_pages: ["69", "70"]
+    expected_answer_summary: "23 times in four forms: the verb (3), mizan (16), wazn (3) and mawzun (1); the basic meaning is to weigh with balanced scales."
+    notes: "Drafted by Hermes from the indexed thesis chunks; Matt to review."
 
   - id: Q008
     batch: LAB-42
-    question: ""
+    question: "Why did Nursi leave Ankara after the War of Independence?"
     expected_type: ANSWERABLE
-    gold_pages: []
-    expected_answer_summary: ""
-    notes: ""
+    gold_pages: ["103", "104"]
+    expected_answer_summary: "After about eight months and clashes with Mustafa Kemal he concluded he could not serve Islam through politics, refused posts and withdrew to Van."
+    notes: "Drafted by Hermes from the indexed thesis chunks; Matt to review."
 
   - id: Q009
     batch: LAB-42
-    question: ""
+    question: "What are the steps of Nursi's argument for resurrection from justice?"
     expected_type: ANSWERABLE
-    gold_pages: []
-    expected_answer_summary: ""
-    notes: ""
+    gold_pages: ["141"]
+    expected_answer_summary: "Vice is not always punished in this life; justice demands it is punished in the end; so there is a hereafter; so there is God."
+    notes: "Drafted by Hermes from the indexed thesis chunks; Matt to review."
 
   - id: Q010
     batch: LAB-42
-    question: ""
+    question: "How does Nursi see zakat as a means to social justice?"
     expected_type: ANSWERABLE
-    gold_pages: []
-    expected_answer_summary: ""
-    notes: ""
+    gold_pages: ["219", "220"]
+    expected_answer_summary: "Zakat purifies wealth and is a pillar of Islam; mutual help between rich and poor keeps society balanced and just."
+    notes: "Drafted by Hermes from the indexed thesis chunks; Matt to review."
 
   # ---- LAB-43: questions 11–15 ANSWERABLE, 16–20 PARTIAL ----
   - id: Q011
