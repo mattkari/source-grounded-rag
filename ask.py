@@ -663,6 +663,24 @@ class QueryOutcome:
         return render(self.question, self.result, self.items, verbose)
 
 
+# Where a question can fail.
+RETRIEVAL, GENERATION, VALIDATION = "retrieval", "generation", "validation"
+
+
+class QuestionFailed(Exception):
+    """A question the pipeline could not finish (ADR 0018).
+
+    It keeps what had been found by then: the `stage` that failed, the passages
+    already retrieved (`items`, empty if retrieval is what failed) and the
+    `failure` itself. It is raised, not returned, so that a failed question can
+    never be handled as an answer. Nothing is asked again (hard rule 9).
+    """
+
+    def __init__(self, stage: str, items: list[EvidenceItem], failure: BaseException) -> None:
+        super().__init__(f"{stage} failed: {type(failure).__name__}: {failure}")
+        self.stage, self.items, self.failure = stage, items, failure
+
+
 def run_query(
     question: str,
     vectors: np.ndarray,
@@ -675,6 +693,9 @@ def run_query(
     collection: list[Source] | None = None,
 ) -> QueryOutcome:
     """Retrieve -> ground -> validate. No printing, no process control.
+
+    Anything that goes wrong on the way is raised as `QuestionFailed`, which
+    carries the passages already retrieved.
 
     `document` is the thesis the index belongs to; None is the built-in one.
     It is attached to every evidence item, which is where citations read it.
@@ -696,25 +717,31 @@ def run_query(
     every evaluation run, nothing here is different from before the parameter
     existed.
     """
+    if collection is not None and not retrieve_evidence:
+        raise CollectionRefused("The no-retrieval baseline is an evaluation of one document only.")
     collection_hash = None
-    if collection is not None:
-        if not retrieve_evidence:
-            raise CollectionRefused("The no-retrieval baseline is an evaluation of one document only.")
-        items = retrieve_collection(question, collection, top_k or settings.top_k, settings.per_source_passages)
-        rules, collection_hash = collection_prompt()
-        instructions = rules if instructions is None else f"{rules}\n\n{instructions}"
-    else:
-        items = (
-            retrieve(question, vectors, chunks, top_k or settings.top_k, document)
-            if retrieve_evidence
-            else []
-        )
-    result, prompt_hash = _generate(question, items, instructions)
+    items: list[EvidenceItem] = []
+    stage = RETRIEVAL
+    try:
+        if collection is not None:
+            items = retrieve_collection(question, collection, top_k or settings.top_k, settings.per_source_passages)
+            rules, collection_hash = collection_prompt()
+            instructions = rules if instructions is None else f"{rules}\n\n{instructions}"
+        elif retrieve_evidence:
+            items = retrieve(question, vectors, chunks, top_k or settings.top_k, document)
+        stage = GENERATION
+        result, prompt_hash = _generate(question, items, instructions)
+        stage = VALIDATION
+        failures = validate(result, items)
+    except CollectionRefused:
+        raise                                   # never asked, so there is no failure to describe
+    except (Exception, SystemExit) as exc:      # described, never retried (hard rule 9)
+        raise QuestionFailed(stage, items, exc) from exc
     return QueryOutcome(
         question=question,
         result=result,
         items=items,
-        failures=validate(result, items),
+        failures=failures,
         prompt_hash=prompt_hash,
         evidence_retrieved=retrieve_evidence,
         collection_prompt_hash=collection_hash,

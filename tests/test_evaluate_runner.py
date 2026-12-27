@@ -221,7 +221,7 @@ def test_a_provider_error_is_recorded_not_raised(harness):
     assert record["error_stage"] == "generation"
     assert record["error_type"] == "RuntimeError"
     assert record["error_message"] == "FIXTURE provider outage"
-    assert record["result"] is None and record["retrieved"] is None
+    assert record["result"] is None and record["cited_pages"] is None
     assert record["validation_failures"] is None
 
 
@@ -285,14 +285,37 @@ def test_an_embedding_failure_is_a_provider_error_at_the_retrieval_stage(harness
     assert f"| Retrieval recall@{settings.top_k} | ANSWERABLE | 0/2 (0%) | 2 |" in summary
 
 
-def test_retrieval_not_measured_is_its_own_count_beside_each_retrieval_metric(harness):
-    """An ANSWERABLE question that errors stays in N; the summary says why N is larger."""
-    harness.use({
-        "lighthouse": GROUNDED,
-        "glacier": REFUSAL,
-        "orchard": RuntimeError("FIXTURE provider outage"),   # F003, ANSWERABLE, gold 7
-        "tramway": REFUSAL,
-    })
+@pytest.mark.parametrize(("failure", "outcome"), [
+    (RuntimeError("FIXTURE provider outage"), "provider_error (generation: RuntimeError)"),
+    (SystemExit("FIXTURE: model declined the request"), "provider_error (generation: SystemExit)"),
+    (json.JSONDecodeError("Expecting value", "FIXTURE not json", 0), "malformed_output (generation: JSONDecodeError)"),
+    ({**GROUNDED, "limitations": "FIXTURE: a string"}, "malformed_output (validation: TypeError)"),
+])
+def test_a_question_that_fails_after_retrieval_keeps_its_passages_and_counts_towards_recall(harness, failure, outcome):
+    """Retrieval had done its work before the model failed, so it is measured (ADR 0018)."""
+    harness.use({"lighthouse": GROUNDED, "orchard": failure, "FIXTURE": REFUSAL})    # F003, ANSWERABLE, gold 7
+    result = harness.run()
+    record = by_id(result)["F003"]
+    summary = result.summary_path.read_text(encoding="utf-8")
+
+    assert len(record["retrieved"]) == settings.top_k and record["retrieved"][0]["pages"] == ["7", "8"]
+    assert f"| Retrieval recall@{settings.top_k} | ANSWERABLE | 2/2 (100%) | 0 |" in summary
+    assert f"| F003 | ANSWERABLE | {outcome} | — | 7 | 1 | — |" in summary
+    assert "| Citation hit | ANSWERABLE | 1/2 (50%) | — |" in summary          # it answered nothing, so it cited nothing
+    assert len(harness.model.calls) == len(QUESTIONS)                           # and nothing was asked again
+
+
+def test_retrieval_not_measured_is_its_own_count_beside_each_retrieval_metric(harness, monkeypatch):
+    """An ANSWERABLE question whose retrieval fails stays in N; the summary says why N is larger."""
+    working = ask.embed_texts
+
+    def outage_for_the_orchard(texts, **kwargs):
+        if "orchard" in texts[0]:                             # F003, ANSWERABLE, gold 7
+            raise RuntimeError("FIXTURE embedding outage")
+        return working(texts, **kwargs)
+
+    monkeypatch.setattr(ask, "embed_texts", outage_for_the_orchard)
+    harness.use({"lighthouse": GROUNDED, "FIXTURE": REFUSAL})
     summary = harness.run().summary_path.read_text(encoding="utf-8")
     k = settings.top_k
 
@@ -300,7 +323,7 @@ def test_retrieval_not_measured_is_its_own_count_beside_each_retrieval_metric(ha
     assert f"| Retrieval recall@{k} | ANSWERABLE | 1/2 (50%) | 1 |" in summary
     assert "| Gold retrieved below rank 5 | ANSWERABLE | 0/2 (0%) | 1 |" in summary
     assert "| 1 | 1 |\n| retrieval not measured | 1 |" in summary            # rank table
-    assert "| F003 | ANSWERABLE | provider_error (generation: RuntimeError) | — | 7 | retrieval not measured |" in summary
+    assert "| F003 | ANSWERABLE | provider_error (retrieval: RuntimeError) | — | 7 | retrieval not measured |" in summary
     # Metrics that do not depend on retrieval carry no such count.
     assert "| Citation hit | ANSWERABLE | 1/2 (50%) | — |" in summary
     assert "| False refusal (case B) | ANSWERABLE | 0/2 (0%) | — |" in summary

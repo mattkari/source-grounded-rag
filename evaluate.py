@@ -41,9 +41,9 @@ labelled `baseline_no_rag`, and its answers are never rendered as citations.
 Exit status: 0 = every question completed; 1 = the run was recorded but at least
 one question ended in a provider error or malformed output; 2 = refused to start.
 
-Known limit, stated rather than hidden: when the pipeline fails inside
-`run_query`, the passages it had already retrieved are not returned, so that
-question's retrieval is recorded as not measured. It still counts in N.
+A question that fails after its passages were retrieved keeps them, and counts
+towards the retrieval metrics (ADR 0018). Only a question whose retrieval itself
+failed is recorded as not measured. It still counts in N.
 """
 
 from __future__ import annotations
@@ -180,33 +180,18 @@ def _schema_problems(value: object, schema: dict, where: str = "result") -> list
     return []
 
 
-def _failure_stage(exc: BaseException) -> str:
-    """Where in `run_query` an exception was raised, read from its traceback."""
-    frames = set()
-    tb = exc.__traceback__
-    while tb is not None:
-        frames.add(tb.tb_frame.f_code)
-        tb = tb.tb_next
-    if ask.validate.__code__ in frames:
-        return "validation"
-    if ask.retrieve.__code__ in frames:
-        return "retrieval"
-    return "generation"
-
-
-def _classify(exc: BaseException) -> tuple[str, str]:
-    """(outcome, stage) for an exception that escaped `run_query`.
+def _classify(failed: ask.QuestionFailed) -> str:
+    """The outcome of a question the pipeline could not finish.
 
     Malformed output is the model returning something that is not the agreed
     JSON object: unparseable text, or a payload validation cannot even read.
     Everything else — network, auth, rate limit, an API-level refusal, the
     embedding call failing — is a provider error.
     """
-    stage = _failure_stage(exc)
-    not_json = isinstance(exc, json.JSONDecodeError) or isinstance(exc.__cause__, json.JSONDecodeError)
-    if stage == "validation" or (stage == "generation" and not_json):
-        return metrics.MALFORMED, stage
-    return metrics.PROVIDER_ERROR, stage
+    not_json = any(isinstance(e, json.JSONDecodeError) for e in (failed.failure, failed.failure.__cause__))
+    if failed.stage == ask.VALIDATION or (failed.stage == ask.GENERATION and not_json):
+        return metrics.MALFORMED
+    return metrics.PROVIDER_ERROR
 
 
 def _safe_message(exc: BaseException) -> str:
@@ -336,10 +321,13 @@ def evaluate_question(
             outcome = ask.run_query(question["question"], vectors, chunks, top_k, retrieve_evidence=False)
         else:
             outcome = ask.run_query(question["question"], vectors, chunks, top_k)
-    except (Exception, SystemExit) as exc:  # recorded, never retried (hard rule 9)
-        record["outcome"], record["error_stage"] = _classify(exc)
-        record["error_type"] = type(exc).__name__
-        record["error_message"] = _safe_message(exc)
+    except ask.QuestionFailed as failed:  # recorded, never retried (hard rule 9)
+        record["outcome"], record["error_stage"] = _classify(failed), failed.stage
+        record["error_type"] = type(failed.failure).__name__
+        record["error_message"] = _safe_message(failed.failure)
+        if not baseline and failed.stage != ask.RETRIEVAL:
+            # Retrieval had done its work, so it is measured (ADR 0018).
+            record["retrieved"] = _retrieved(failed.items, pdf_to_label)
         return record
 
     record["prompt_sha256_12"] = outcome.prompt_hash
@@ -470,9 +458,9 @@ def render_summary(records: list[dict], run_meta: dict, report: check_gold.Repor
     out.append("")
     recall, below, violations = s["recall_at_k"], s["gold_below_rank"], s["contract_violations"]
     out.append(
-        f"**{NOT_MEASURED.capitalize()}** counts questions that ended in a provider error before "
-        "`run_query` returned the passages it had retrieved. They stay in N and are never counted "
-        "in n, which is why N can exceed the number of questions with a retrieval result."
+        f"**{NOT_MEASURED.capitalize()}** counts questions whose retrieval itself failed. They stay in N "
+        "and are never counted in n, which is why N can exceed the number of questions with a "
+        "retrieval result. A question that failed later, at the model, keeps its passages and is measured."
     )
     out.append("")
     out.append(f"| Metric | Population | n/N | {NOT_MEASURED.capitalize()} | Note |")

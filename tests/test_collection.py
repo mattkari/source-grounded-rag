@@ -171,6 +171,21 @@ def test_other_instructions_follow_the_collection_instruction(two, monkeypatch):
     assert model.calls[0]["kwargs"]["instructions"] == ask.collection_prompt()[0] + "\n\nFIXTURE rules of form"
 
 
+def test_a_collection_question_that_fails_keeps_the_passages_of_every_source(two, monkeypatch):
+    calls = []
+
+    def outage(question, items, instructions=None):
+        calls.append(question)
+        raise RuntimeError("FIXTURE outage")
+
+    monkeypatch.setattr(ask, "call_model", outage)
+    with pytest.raises(ask.QuestionFailed) as failed:
+        ask.run_query(QUESTION, None, None, collection=two)
+
+    assert failed.value.stage == ask.GENERATION and calls == [QUESTION]          # asked once
+    assert {i.document.document_id for i in failed.value.items} == {"thesis-fixture", "article-fixture"}
+
+
 def test_the_no_retrieval_baseline_is_never_a_collection(two, monkeypatch):
     monkeypatch.setattr(ask, "call_model", lambda *a, **k: pytest.fail("a refused request reached the model"))
     with pytest.raises(ask.CollectionRefused, match="one document only"):

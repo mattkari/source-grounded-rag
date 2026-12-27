@@ -34,6 +34,7 @@ shape that had drifted from the logged one.
 ## Limits
 
 - A failed question keeps no passages: the pipeline loses them when it raises. Its record is
-  therefore not evidence that nothing was retrieved.
+  therefore not evidence that nothing was retrieved. *(Resolved by
+  [ADR 0018](0018-a-failed-question-keeps-its-passages.md).)*
 - A question cancelled in `main.py` with Ctrl+C is not recorded.
 - Several-source questions are shown only while more than one source is ready.

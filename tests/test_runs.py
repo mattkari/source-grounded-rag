@@ -50,6 +50,16 @@ def test_a_failed_question_is_recorded_with_its_error_and_nothing_key_shaped():
     assert record["evidence"] == [] and record["result"] == {}
 
 
+def test_a_failed_question_keeps_the_passages_it_found_and_says_where_it_failed(items):
+    failed = ask.QuestionFailed(ask.GENERATION, items[:2], RuntimeError("FIXTURE outage"))
+    record = keep("FIXTURE?", [MANIFEST, OTHER], error=failed)
+
+    assert stored() == [record]
+    assert (record["error"], record["failed_at"]) == ("RuntimeError: FIXTURE outage", "generation")
+    assert [(e["handle"], e["chunk_id"], e["document_id"]) for e in record["evidence"]] == [
+        (i.handle, i.chunk["chunk_id"], i.chunk["document_id"]) for i in items[:2]]
+
+
 def test_a_failed_question_of_several_sources_still_names_them_and_its_instruction():
     record = keep("FIXTURE?", [MANIFEST, OTHER], error=RuntimeError("FIXTURE outage"))
 
