@@ -42,6 +42,7 @@ import audit as audit_module
 import identity
 import ingest
 import layout as layout_module
+import runs
 from config import settings
 from documents import KIND_ARTICLE, KIND_THESIS, KINDS, Document, LayoutProfile, default_document
 from embeddings import active_model_name
@@ -305,7 +306,7 @@ def analyse(document_id: str) -> dict:
         record = load(document_id)
         record["state"] = BLOCKED
         record["flags"] = [f"The analysis could not be completed ({type(exc).__name__})."]
-        _step(record, "analyse", "failed", f"{type(exc).__name__}: {' '.join(str(exc).split())[:300]}")
+        _step(record, "analyse", "failed", runs.error_text(exc, limit=300))
         _save(record)
         raise UploadRefused(
             f"This {record.get('kind', KIND_THESIS)} could not be analysed ({type(exc).__name__}). "
@@ -473,7 +474,7 @@ def build_index(document_id: str, *, cost_accepted: bool) -> dict:
     try:
         vectors = ingest.embed_all(records, document, progress=False)
     except (Exception, SystemExit) as exc:
-        _step(record, "index", "failed", f"{type(exc).__name__}: {' '.join(str(exc).split())[:300]}")
+        _step(record, "index", "failed", runs.error_text(exc, limit=300))
         _save(record)
         raise UploadRefused(
             f"Embedding failed ({type(exc).__name__}). Nothing was indexed. "

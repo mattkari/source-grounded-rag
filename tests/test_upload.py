@@ -316,6 +316,31 @@ def test_an_approved_thesis_is_indexed_with_its_confirmed_identity(library, read
     assert not any("Fixture, A. (2001)" in c["text"] for c in chunks)
 
 
+def test_nothing_key_shaped_in_an_error_reaches_the_upload_record(library, received, monkeypatch):
+    def failing(*args, **kwargs):
+        raise RuntimeError("FIXTURE auth failed for sk-" + "F" * 24)
+
+    said = "RuntimeError: FIXTURE auth failed for [REDACTED]"
+    with monkeypatch.context() as patch:
+        patch.setattr(audit_module, "audit", failing)
+        with pytest.raises(UploadRefused):
+            upload.analyse(received["document_id"])
+    assert upload.load(received["document_id"])["history"][-1]["detail"] == said
+
+
+def test_nothing_key_shaped_in_an_embedding_error_reaches_the_upload_record(library, approved, monkeypatch):
+    import ingest
+
+    def failing(*args, **kwargs):
+        raise RuntimeError("FIXTURE auth failed for sk-" + "F" * 24)
+
+    monkeypatch.setattr(ingest, "embed_texts", failing)
+    with pytest.raises(UploadRefused):
+        upload.build_index(approved["document_id"], cost_accepted=True)
+    assert upload.load(approved["document_id"])["history"][-1]["detail"] == (
+        "RuntimeError: FIXTURE auth failed for [REDACTED]")
+
+
 def test_a_provider_error_is_recorded_and_the_thesis_stays_approved(library, approved, monkeypatch):
     import ingest
 
