@@ -27,6 +27,7 @@ import numpy as np
 import pytest
 
 import ask
+import config
 import embeddings
 import ingest
 import runs
@@ -106,9 +107,11 @@ def fixture_page_rows() -> list[dict]:
 
 @pytest.fixture(autouse=True)
 def offline(monkeypatch, tmp_path):
-    """No test may reach a network, hold a credential or write to the real run log."""
+    """No test may reach a network, hold a credential, write to the real run log or
+    depend on the models this machine's .env offers in the page."""
 
     monkeypatch.setattr(runs, "settings", dataclasses.replace(runs.settings, runs_path=tmp_path / "run-log" / "runs.jsonl"))
+    monkeypatch.setattr(config, "settings", dataclasses.replace(config.settings, llm_model_choices=()))
 
     def refuse(*args, **kwargs):
         raise AssertionError("an offline test attempted a network connection")
