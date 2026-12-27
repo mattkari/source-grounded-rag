@@ -589,6 +589,22 @@ def test_an_answer_and_an_article_each_have_a_button_that_copies_them(view, monk
     assert answer.count("</script>") == 1                               # text cannot close the script it sits in
 
 
+def test_a_gap_line_shows_no_raw_handle_on_the_page_or_in_the_copied_answer(view, monkeypatch):
+    """What the collection does not cover is printed and copied like the rest of an answer."""
+    view.radio(key="view").set_value("Ask questions")
+    view.run()
+    given = payload("FIXTURE an answer [E1].", ["E1"])
+    given["unsupported_by_evidence"] = ["FIXTURE the oil's price [E1], and its seller [E1, E2]."]
+    monkeypatch.setattr(ask, "call_model", lambda question, items: (given, "fixturehash"))
+    view.chat_input[0].set_value("FIXTURE: what does the ledger say?")
+    view.run()
+    (gaps,) = [m.value for m in view.markdown if "the oil's price" in m.value]
+    (copied,) = [b for b in html_blocks(view) if "sgrag-copy-button" in b]
+
+    assert gaps.replace("\u00a0", " ") == f"- FIXTURE the oil's price ¹, and its seller {ask.UNRESOLVED_NOTE}."
+    assert f"- FIXTURE the oil's price ¹, and its seller {ask.UNRESOLVED_NOTE}." in copied
+
+
 def test_starting_another_article_begins_from_a_clean_plan(view):
     def options(at):
         at.text_area(key="article_conclusion_text").set_value("FIXTURE my closing words.")

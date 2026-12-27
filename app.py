@@ -315,7 +315,7 @@ def copy_text(outcome: ask.QueryOutcome) -> str:
     if result.get("limitations"):
         lines += ["", "Limits of this answer:"] + [f"- {ask.substitute_markers(line, order)}" for line in result["limitations"]]
     if result.get("unsupported_by_evidence"):
-        lines += ["", "Not covered by the collection:"] + [f"- {line}" for line in result["unsupported_by_evidence"]]
+        lines += ["", "Not covered by the collection:"] + [f"- {ask.substitute_markers(line, order)}" for line in result["unsupported_by_evidence"]]
     if result.get("ai_interpretation"):
         lines += ["", "AI interpretation (the assistant's own inference, not the author's stated position):"]
         lines += [f"- {ask.substitute_markers(line, order)}" for line in result["ai_interpretation"]]
@@ -373,7 +373,7 @@ def render_outcome(outcome: ask.QueryOutcome, key: str = "live") -> None:
 
     if result.get("unsupported_by_evidence"):
         st.markdown("**Not covered by the collection**")
-        st.markdown("\n".join(f"- {line}" for line in result["unsupported_by_evidence"]))
+        st.markdown(bullets(result["unsupported_by_evidence"], order))
 
     if result.get("ai_interpretation"):
         st.info(
