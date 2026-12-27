@@ -93,6 +93,15 @@ PAGE_STYLE = """
   .st-key-backtotop a {display: inline-block; min-height: 44px; padding: 0.6rem 0;}
   .sgrag-copy {display: flex; align-items: center; gap: 0.75rem; flex-wrap: wrap;}
   .sgrag-copy-button[disabled] {opacity: 0.45; cursor: not-allowed;}
+  /* Tables fit the column they sit in. On a 411 px phone the evidence tables under
+     "Technical details" ran 6-43 px past the screen edge, so their last column was cut
+     off and the page could be dragged sideways. A table may no longer be wider than its
+     column, and long cell text may wrap anywhere, so it shrinks on a phone and keeps its
+     natural column widths on a desktop. (`table-layout: fixed` was tried and rejected: it
+     gave every column the same width, squeezing the section titles on a desktop.) */
+  [data-testid="stMarkdownContainer"] table {max-width: 100%;}
+  [data-testid="stMarkdownContainer"] th, [data-testid="stMarkdownContainer"] td {
+    overflow-wrap: anywhere; padding: 0.25rem 0.35rem;}
   .sgrag-copy-button {min-height: 44px; padding: 0.4rem 0.9rem; border-radius: 0.5rem; cursor: pointer; font: inherit;
     color: inherit; background: transparent; border: 1px solid rgba(128, 128, 128, 0.6);}
 
