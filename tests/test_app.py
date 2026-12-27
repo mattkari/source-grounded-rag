@@ -14,6 +14,7 @@ import pytest
 from streamlit.testing.v1 import AppTest
 
 import ask
+import ingest
 import runs
 import upload
 from config import ROOT, settings
@@ -250,6 +251,84 @@ def test_removing_a_thesis_needs_a_tick_and_then_deletes_it(app, library):
     assert upload.list_records() == []
     assert not any(p.is_dir() for p in library.path.iterdir())
     assert "No thesis has been uploaded yet." in all_text(app)
+
+
+def ready_thesis(at: AppTest, author: str) -> AppTest:
+    add_thesis(at)
+    text_input(at, "Author").set_value(author)
+    button(at, "Confirm identity").click()
+    at.run()
+    button(at, "Approve").click()
+    at.run()
+    return index_thesis(at)
+
+
+def correct_the_author(at: AppTest) -> AppTest:
+    """The way an identity is corrected: remove the thesis and add the same PDF again.
+    Its id is made from the PDF, so it does not change."""
+    open_library(at)
+    next(c for c in at.checkbox if c.label == "Yes, delete all three").check()
+    at.run()
+    button(at, "Remove").click()
+    at.run()
+    return ready_thesis(at, "Correct, C.")
+
+
+@pytest.fixture
+def beside_the_builtin(app, monkeypatch):
+    """Embeddings in the built-in index's own dimension, so both can be searched together."""
+    from test_article_app import offline_embedding
+
+    monkeypatch.setattr(ask, "embed_texts", offline_embedding)
+    monkeypatch.setattr(ingest, "embed_texts", offline_embedding)
+    return app
+
+
+def test_a_corrected_author_is_the_one_cited_when_every_source_is_asked(beside_the_builtin, monkeypatch):
+    app = beside_the_builtin
+
+    def cite_the_upload(question, items, instructions=None):
+        cited = next(i.handle for i in items if i.document.document_id != settings.document_id)
+        return {"evidence_sufficiency": "sufficient", "answer": f"FIXTURE answer [{cited}].", "limitations": [],
+                "ai_interpretation": [], "unsupported_by_evidence": [], "citations_used": [cited]}, "fixturehash"
+
+    def ask_all(question):
+        app.radio[0].set_value("Ask questions")
+        app.run()
+        next(c for c in app.checkbox if c.label == "Ask all 2 ready sources at once").check()
+        app.run()
+        app.chat_input[0].set_value(question)
+        app.run()
+        assert not app.exception
+        return app.markdown
+
+    monkeypatch.setattr(ask, "call_model", cite_the_upload)
+    ready_thesis(app, "Mistaken, M.")
+    assert any("1. Mistaken, M. (2001), " in str(m.value) for m in ask_all("FIXTURE first?"))
+
+    correct_the_author(app)
+    assert any("1. Correct, C. (2001), " in str(m.value) for m in ask_all("FIXTURE second?"))
+
+
+def test_a_corrected_author_is_the_one_an_article_draws_on(beside_the_builtin):
+    app = beside_the_builtin
+
+    def open_article():
+        app.selectbox[0].set_value(settings.document_id)
+        app.radio[0].set_value("Write an article")
+        app.run()
+        picker = next(m for m in app.multiselect if m.label.startswith("Further sources"))
+        picker.set_value([upload.list_records()[0]["document_id"]])
+        app.run()
+        assert not app.exception
+        return all_text(app)
+
+    ready_thesis(app, "Mistaken, M.")
+    assert "**Mistaken, M. (2001), " in open_article()
+
+    correct_the_author(app)
+    shown = open_article()
+    assert "**Correct, C. (2001), " in shown and "Mistaken" not in shown
 
 
 def test_ticking_the_cost_box_does_not_re_extract_the_thesis(app, monkeypatch):

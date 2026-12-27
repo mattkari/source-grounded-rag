@@ -555,7 +555,11 @@ def attempt(action, *args, **kwargs) -> bool:
 
 
 def refresh() -> None:
+    # Every cache that holds a document. An id is made from the PDF, so a thesis removed
+    # and added again with a corrected author keeps its id and would be served as it was.
     load_collection.clear()
+    load_all_sources.clear()
+    load_workspace.clear()
     cost_estimate.clear()
     st.rerun()
 
