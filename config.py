@@ -144,6 +144,11 @@ class Settings:
     # so a cheaper default never silently rewrites the evidence of past runs.
     llm_provider: str = os.environ.get("LLM_PROVIDER", "anthropic")
     llm_model: str = os.environ.get("LLM_MODEL", "claude-haiku-4-5")
+    # Optional (ADR 0019). Further models of the same provider that the Ask view offers for
+    # a single question. Everything else keeps to `llm_model`.
+    llm_model_choices: tuple[str, ...] = tuple(
+        name.strip() for name in os.environ.get("LLM_MODEL_CHOICES", "").split(",") if name.strip()
+    )
     llm_max_tokens: int = 16000
     # Optional (ADR 0008). The retrieval preview warns when the best passage found for
     # a section's question scores below this. A similarity score is a diagnostic, never
@@ -194,6 +199,11 @@ class Settings:
     # passages from any one of them, so a long thesis cannot crowd out a short article.
     # Three is the number one published system uses (ADR 0013), not one measured here.
     per_source_passages: int = int(os.environ.get("PER_SOURCE_PASSAGES", "3"))
+
+    @property
+    def llm_models(self) -> tuple[str, ...]:
+        """The models the Ask view offers: the configured one first, each once."""
+        return tuple(dict.fromkeys((self.llm_model, *self.llm_model_choices)))
 
     @property
     def openai_api_key(self) -> str:

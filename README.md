@@ -132,6 +132,14 @@ Fix the index, then reload the page.
 than the rest — the index is loaded once per server process and cached, not once per question. A
 typical grounded answer takes a few tens of seconds, most of it generation.
 
+**Choosing the model (optional).** List further models of the same provider in `.env`, separated by
+commas, as `LLM_MODEL_CHOICES`. The Ask view then offers a *Model* picker, with `LLM_MODEL` as the
+default, and names the model under every answer. The choice lasts for the open tab and applies to
+questions asked there only: articles, the command line and the evaluation use `LLM_MODEL`. If a model
+fails, the question is recorded as failed and no other model is tried. Anyone who can open the page
+can use any model on the list. See
+[`docs/decisions/0019-choosing-the-model-per-question.md`](docs/decisions/0019-choosing-the-model-per-question.md).
+
 **Step 5 — read the answer.** The default view carries the answer and its sources; the technical
 material is one click away rather than hidden:
 

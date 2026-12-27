@@ -260,13 +260,17 @@ INSTRUCTIONS_HEADING = "INSTRUCTIONS FOR THIS ANSWER\n==========================
 
 
 def call_model(
-    question: str, items: list[EvidenceItem], instructions: str | None = None
+    question: str, items: list[EvidenceItem], instructions: str | None = None, model: str | None = None
 ) -> tuple[dict, str]:
     """`instructions` is a versioned, hashed prompt file's text, appended to the
     request by the article writer only (PLAN_V6, ADR 0005). It adds rules of
     form; the system prompt, the evidence block and the schema are unchanged.
     With None — every question, every evaluation run — the request is exactly
-    what it was before the parameter existed."""
+    what it was before the parameter existed.
+
+    `model` is the one chosen in the Ask view (ADR 0019); None is the configured
+    one. It changes which model is asked and nothing else in the request."""
+    model = model or settings.llm_model
     system_prompt, prompt_hash = _get_prompt()
     user_content = (
         f"EVIDENCE\n========\n{render_evidence_block(items)}\n\n"
@@ -276,11 +280,11 @@ def call_model(
         user_content += f"\n\n{INSTRUCTIONS_HEADING}\n{instructions}"
 
     if settings.llm_provider == "ollama":
-        return _call_ollama(system_prompt, user_content), prompt_hash
+        return _call_ollama(system_prompt, user_content, model), prompt_hash
 
     client = _get_client()
     response = client.messages.create(
-        model=settings.llm_model,
+        model=model,
         max_tokens=settings.llm_max_tokens,
         system=[{"type": "text", "text": system_prompt, "cache_control": {"type": "ephemeral"}}],
         output_config={"format": {"type": "json_schema", "schema": ANSWER_SCHEMA}},
@@ -342,7 +346,7 @@ def call_explorer(system_prompt: str, messages: list[dict], tools: list[dict]) -
     }
 
 
-def _call_ollama(system_prompt: str, user_content: str) -> dict:
+def _call_ollama(system_prompt: str, user_content: str, model: str) -> dict:
     """Generation against a local Ollama server — a fallback, not the default.
 
     Why this exists: it removes the API dependency entirely, so the pipeline can
@@ -364,7 +368,7 @@ def _call_ollama(system_prompt: str, user_content: str) -> dict:
 
     payload = json.dumps(
         {
-            "model": settings.llm_model,
+            "model": model,
             "stream": False,
             "format": ANSWER_SCHEMA,
             "options": {"temperature": 0, "num_predict": settings.ollama_num_predict},
@@ -645,8 +649,8 @@ class QueryOutcome:
     # Set only when the question was asked of several sources at once (PLAN_V7 §6):
     # the hash of the collection instruction it was sent with.
     collection_prompt_hash: str | None = None
-    # Set only on an answer reopened from the run log: the model that gave it, which
-    # may not be the one configured now.
+    # The model that was asked. On an answer reopened from the run log it may not be
+    # the one configured now.
     model: str | None = None
 
     @property
@@ -676,9 +680,10 @@ class QuestionFailed(Exception):
     never be handled as an answer. Nothing is asked again (hard rule 9).
     """
 
-    def __init__(self, stage: str, items: list[EvidenceItem], failure: BaseException) -> None:
+    def __init__(self, stage: str, items: list[EvidenceItem], failure: BaseException,
+                 model: str | None = None) -> None:
         super().__init__(f"{stage} failed: {type(failure).__name__}: {failure}")
-        self.stage, self.items, self.failure = stage, items, failure
+        self.stage, self.items, self.failure, self.model = stage, items, failure, model
 
 
 def run_query(
@@ -691,6 +696,7 @@ def run_query(
     retrieve_evidence: bool = True,
     instructions: str | None = None,
     collection: list[Source] | None = None,
+    model: str | None = None,
 ) -> QueryOutcome:
     """Retrieve -> ground -> validate. No printing, no process control.
 
@@ -716,7 +722,11 @@ def run_query(
     the same validation. With None, which is every question of one document and
     every evaluation run, nothing here is different from before the parameter
     existed.
+
+    `model` is the generation model chosen for this question in the Ask view
+    (ADR 0019). Only app.py passes it. None is the configured model.
     """
+    asked = model or settings.llm_model
     if collection is not None and not retrieve_evidence:
         raise CollectionRefused("The no-retrieval baseline is an evaluation of one document only.")
     collection_hash = None
@@ -730,13 +740,13 @@ def run_query(
         elif retrieve_evidence:
             items = retrieve(question, vectors, chunks, top_k or settings.top_k, document)
         stage = GENERATION
-        result, prompt_hash = _generate(question, items, instructions)
+        result, prompt_hash = _generate(question, items, instructions, model)
         stage = VALIDATION
         failures = validate(result, items)
     except CollectionRefused:
         raise                                   # never asked, so there is no failure to describe
     except (Exception, SystemExit) as exc:      # described, never retried (hard rule 9)
-        raise QuestionFailed(stage, items, exc) from exc
+        raise QuestionFailed(stage, items, exc, asked) from exc
     return QueryOutcome(
         question=question,
         result=result,
@@ -745,15 +755,16 @@ def run_query(
         prompt_hash=prompt_hash,
         evidence_retrieved=retrieve_evidence,
         collection_prompt_hash=collection_hash,
+        model=asked,
     )
 
 
-def _generate(question: str, items: list[EvidenceItem], instructions: str | None) -> tuple[dict, str]:
-    """The one call to the model. The argument is passed only when there is one,
+def _generate(question: str, items: list[EvidenceItem], instructions: str | None,
+              model: str | None = None) -> tuple[dict, str]:
+    """The one call to the model. An argument is passed only when there is one,
     so a question is sent exactly as it always was."""
-    if instructions is None:
-        return call_model(question, items)
-    return call_model(question, items, instructions=instructions)
+    extra = {name: value for name, value in (("instructions", instructions), ("model", model)) if value is not None}
+    return call_model(question, items, **extra)
 
 
 def draft_from_evidence(

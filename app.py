@@ -412,6 +412,22 @@ def render_turn(entry: dict, key: str = "live") -> None:
         render_outcome(entry["outcome"], key)
 
 
+def choose_model() -> str | None:
+    """The model for the next question, or None when only one is configured (ADR 0019).
+
+    The choice is this tab's: kept while it moves between views, and gone with it.
+    It is never written to the settings, which every open tab shares."""
+    if len(settings.llm_models) < 2:
+        return None
+    if "ask_model" not in st.session_state:                   # a new tab, or back from another view
+        st.session_state.ask_model = st.session_state.get("chosen_model", settings.llm_model)
+    st.session_state.chosen_model = st.selectbox(
+        "Model", settings.llm_models, key="ask_model",
+        format_func=lambda name: f"{name} (default)" if name == settings.llm_model else name,
+        help="Used for the questions you ask in this tab. Each answer names the model that gave it.")
+    return st.session_state.chosen_model
+
+
 def provenance_line(record: dict, sources: list | None) -> str:
     """Where a recorded question was asked, if not on this page, and which sources a
     question of several was asked of. Empty for an ordinary question of the page's own."""
@@ -487,7 +503,7 @@ def history_entry(record: dict, chunks: list[dict], document: Document, sources:
     runs.as_outcome, so citations are resolved against the current index rather
     than replayed from stored text."""
     entry = {"question": record["question"], "timestamp": record.get("timestamp", ""),
-             "asked": provenance_line(record, sources)}
+             "asked": provenance_line(record, sources), "model": record.get("model")}
     if record.get("error"):
         return {**entry, "error": record["error"]}
     outcome, unresolved = runs.as_outcome(record, chunks, document, sources)
@@ -1684,6 +1700,7 @@ def render_chat(document: Document) -> None:
         if not document.builtin:
             st.info(NOT_EVALUATED, icon="ℹ️")
     st.markdown(EXPLAINER)
+    model = choose_model()
 
     history = session_history(chunks, document, sources)
 
@@ -1713,6 +1730,8 @@ def render_chat(document: Document) -> None:
                     icon="⚠️",
                 )
             render_turn(entry, key=f"turn-{index}")
+            if model is not None and entry.get("model"):
+                st.caption(f"Model: `{entry['model']}`")
         if is_target:
             st.divider()
 
@@ -1725,8 +1744,8 @@ def render_chat(document: Document) -> None:
     outcome = error = None
     with st.spinner("Searching the collection…"):
         try:
-            outcome = (ask.run_query(question, None, None, collection=sources) if sources is not None
-                       else ask.run_query(question, vectors, chunks, document=document))
+            outcome = (ask.run_query(question, None, None, collection=sources, model=model) if sources is not None
+                       else ask.run_query(question, vectors, chunks, document=document, model=model))
         except BaseException as exc:  # provider error, auth, network, bad output
             error = exc
 
