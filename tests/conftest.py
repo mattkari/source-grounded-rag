@@ -29,6 +29,7 @@ import pytest
 import ask
 import embeddings
 import ingest
+import runs
 import upload
 
 EMBED_DIM = 64
@@ -104,8 +105,10 @@ def fixture_page_rows() -> list[dict]:
 
 
 @pytest.fixture(autouse=True)
-def offline(monkeypatch):
-    """No test may reach a network or hold a credential."""
+def offline(monkeypatch, tmp_path):
+    """No test may reach a network, hold a credential or write to the real run log."""
+
+    monkeypatch.setattr(runs, "settings", dataclasses.replace(runs.settings, runs_path=tmp_path / "run-log" / "runs.jsonl"))
 
     def refuse(*args, **kwargs):
         raise AssertionError("an offline test attempted a network connection")

@@ -22,6 +22,7 @@ from dataclasses import dataclass
 import numpy as np
 from anthropic import Anthropic
 
+import runs
 from config import settings
 from documents import Document, default_document
 from embeddings import active_model_name, embed_texts
@@ -644,6 +645,9 @@ class QueryOutcome:
     # Set only when the question was asked of several sources at once (PLAN_V7 §6):
     # the hash of the collection instruction it was sent with.
     collection_prompt_hash: str | None = None
+    # Set only on an answer reopened from the run log: the model that gave it, which
+    # may not be the one configured now.
+    model: str | None = None
 
     @property
     def grounded(self) -> bool:
@@ -764,7 +768,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("-k", "--top-k", type=int, default=settings.top_k)
     parser.add_argument("--verbose-provenance", action="store_true",
                         help="print chunk ids and verbatim passages under each footnote")
-    parser.add_argument("--json", action="store_true", help="emit the raw run record")
+    parser.add_argument("--json", action="store_true", help="print the run record that was logged")
     parser.add_argument("--document", action="append", default=None, metavar="ID",
                         help="id of an uploaded document (default: the built-in thesis). Give it more than "
                              "once to ask several sources at once; the built-in thesis's own id may be one of them")
@@ -779,37 +783,30 @@ def main(argv: list[str] | None = None) -> int:
         except upload.UploadRefused as exc:
             raise SystemExit(str(exc))
 
-    document = documents[0] if documents else None
-    vectors, chunks, manifest = load_index(document)
-    if len(documents) > 1:
-        try:
-            outcome = run_query(args.question, vectors, chunks, args.top_k, collection=load_sources(documents))
-        except CollectionRefused as exc:
-            raise SystemExit(str(exc))
-    else:
-        outcome = run_query(args.question, vectors, chunks, args.top_k, document)
-    result, items, failures = outcome.result, outcome.items, outcome.failures
-    prompt_hash = outcome.prompt_hash
+    sources = load_sources(documents) if len(documents) > 1 else None
+    if sources is None:
+        document = documents[0] if documents else None
+        vectors, chunks, manifest = load_index(document)
+    manifests = [source.manifest for source in sources] if sources else [manifest]
 
+    outcome = error = None
+    try:
+        outcome = (run_query(args.question, None, None, args.top_k, collection=sources) if sources
+                   else run_query(args.question, vectors, chunks, args.top_k, document))
+    except (Exception, SystemExit) as exc:      # recorded, never retried (hard rule 9)
+        error = exc
+
+    # Whatever happened is evidence, so it is written down before it is shown (ADR 0017).
+    record = runs.record(question=args.question, manifests=manifests, shell=runs.ASK, outcome=outcome, error=error)
+    if runs.write_problem(record):
+        print(f"!! this question could not be saved to the run log: {runs.write_problem(record)}", file=sys.stderr)
     if args.json:
-        print(json.dumps(
-            {
-                "question": args.question,
-                "model": settings.llm_model,
-                "embedding_model": manifest["embedding_model"],
-                "prompt_sha256_12": prompt_hash,
-                "corpus_text_sha256": manifest["corpus_text_sha256"],
-                "evidence": [
-                    {"handle": i.handle, "chunk_id": i.chunk["chunk_id"], "score": i.score}
-                    for i in items
-                ],
-                "result": result,
-                "validation_failures": failures,
-                **({"document_ids": [d.document_id for d in documents],
-                    "collection_prompt_sha256_12": outcome.collection_prompt_hash} if len(documents) > 1 else {}),
-            },
-            indent=1, ensure_ascii=False,
-        ))
+        print(runs.as_json(record))
+    if error is not None:
+        print(f"!! query failed: {record['error']}", file=sys.stderr)
+        return 1
+    failures = outcome.failures
+    if args.json:
         return 1 if failures else 0
 
     print(outcome.rendered(args.verbose_provenance))

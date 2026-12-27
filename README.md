@@ -37,7 +37,7 @@ streamlit run app.py                              # web chat UI (conference demo
 python main.py                                    # interactive question loop
 python ask.py "<question>"                        # single question
 python ask.py --verbose-provenance "<question>"   # + chunk ids and verbatim passages
-python ask.py --json "<question>"                 # raw run record for evaluation
+python ask.py --json "<question>"                 # print the run record that was logged
 ```
 
 `ask.py`, `main.py` and `app.py` are three shells over one pipeline — `ask.run_query()`. Retrieval,
@@ -195,18 +195,22 @@ For scripted use, evaluation runs and quick checks.
 python ask.py "What does the thesis say about the role of transparency in corporate governance?"
 python ask.py --verbose-provenance "<question>"   # chunk ids + verbatim passages under each footnote
 python ask.py -k 8 "<question>"                   # retrieve 8 passages instead of the default 5
-python ask.py --json "<question>"                 # raw run record instead of prose
+python ask.py --json "<question>"                 # the logged run record instead of prose
 ```
 
 The default output is the rendered answer with numbered footnotes resolving to chapter, section and
 printed pages. `--verbose-provenance` adds the chunk id and the verbatim retrieved passage under
 each footnote — use it when you need to check an answer against the source by eye.
 
-`--json` emits the full run record: question, generation model, embedding model, prompt hash, corpus
+Every question asked here or in `main.py` is written to the run log (`runs/runs.jsonl`), marked with
+the command that asked it, and appears in the web UI's history of that document.
+
+`--json` prints the record that was logged: question, generation model, embedding model, prompt hash, corpus
 text hash, every retrieved handle with its chunk id and score, the structured result and any
 validation failures. That is the form to keep as evidence of a run.
 
-**Exit codes:** `0` when the answer passed validation, `1` when it did not. A validation failure is
+**Exit codes:** `0` when the answer passed validation, `1` when it did not or when the question
+failed; a failed question is recorded with its error. A validation failure is
 a recorded research result, never a silent retry — the failed checks are printed under a
 `VALIDATION FAILED` banner, and the answer is not certified as source-grounded.
 
@@ -639,6 +643,7 @@ implemented and approved — existing rows are never removed or reordered.
 | 2026-11-17 | M4 (Ask across sources) | The Ask view offers "Ask all N ready sources at once" when more than one document is ready (`PLAN_V7.md` §8). A ticked question goes through `run_query(collection=...)` over every ready source, is recorded with its sources and the source of each passage, and has its own conversation and history, rebuilt from disk with each note under its own source. Unticked, and whenever only one document is ready, the view asks the active document exactly as before. Five named deliberate breaks each turn a test red. **Not verified: no live call; not checked on a phone.** | Implemented; awaiting approval | `app.py`, `tests/test_article_app.py`, `README.md` |
 | 2026-11-18 | M1 (Real-article trial) | Run the article ingestion of `PLAN_V7.md` §5 on three real open-access articles (a conference paper and two journal articles; measurement, extraction and audit, no model or embedding call, no article text kept). Reading order was right on every page read against its PDF. Six defects were found and fixed, each now held by a test on a synthetic PDF that reproduces it: lines of body text a hair smaller than the rest were dropped (about 3% of one article); furniture that differs between left- and right-hand pages was not recognised, so a running head became a chapter; a page number inside a journal's footer line was not read; a form appended with its own numbering would have been cited as pages of the article; a repository's stamp printed up the margin was proposed as the title and read as a heading; and the proposed year was a cited work's. An article's top-level heading is now cited as a section. The built-in thesis is extracted byte for byte as before. Recorded in `docs/decisions/0015-article-ingestion.md`, with what remains wrong: subscripts dropped inside sentences, the title block as one heading, fragments from figures and tables. 14 named deliberate breaks each turn a test red. **Not verified: no live model call (no API key in the test environment); no humanities article with long footnotes; three articles are few.** | Implemented; awaiting approval | `layout.py`, `ingest.py`, `audit.py`, `identity.py`, `ask.py`, `documents.py`, `tests/pdf_factory.py`, `tests/test_article_ingestion.py`, `tests/test_layout.py`, `docs/decisions/0015-article-ingestion.md`, `README.md` |
 | 2026-12-27 | — (Gaps are checked) | Check `unsupported_by_evidence` like the rest of an answer, after an architecture review found that it was printed without being validated or scrubbed, so a raw handle or an invented page number in it reached the reader on an answer reported as grounded. It is now scrubbed on the command line, on the page and in the copied answer, and checked by `ask.validate`, so the evaluation counts a violation there; a handle in it grounds nothing. The 22 answers recorded so far, 10 of them from the evaluation run of 25 December 2026, were validated again and no result changed. Three smaller fixes: a model refusal no longer ends the `main.py` session; a thesis removed and added again with a corrected author is cited under that author in "Ask all ready sources" and the article writer; key-shaped text in an error is redacted from the web UI's run log, by the rule `evaluate.py` already used. Recorded in `docs/decisions/0016-gaps-are-checked.md`. Tests written first and failing on the old code. **Not done: article records and the upload log still store error text without redaction; "page 12" is still not recognised as a page number. No live model call.** | Implemented and approved; PR #54 | `ask.py`, `app.py`, `main.py`, `runs.py`, `evaluate.py`, `tests/`, `docs/decisions/0016-gaps-are-checked.md`, `README.md` |
+| 2026-12-27 | — (One run record) | Record every question asked from a shell, failures included, in the one run log. Before, only the web UI wrote to it: a question asked with `ask.py` or `main.py` left no trace, and `ask.py --json` printed a second shape. `runs.record` now builds, redacts and writes the record, marked with the shell that asked, and `--json` prints the record that was logged. A question that fails in `ask.py` prints one line and exits with 1. The web UI shows command-line questions, labelled; it shows every question of several sources in one conversation that names the sources searched, which used to vanish when another document became ready; and a reopened answer names the model that gave it. `ask.run_query` still records nothing, so the evaluation and the article writer keep their own records and formats. Errors in article and upload records are redacted by the same rule. Decided with the researcher question by question; recorded in `docs/decisions/0017-one-run-record.md`, with a first `GLOSSARY.md`. The 12 existing records reopen with their citations. Tests written first and failing on the old code. **Not done: a failed question keeps no passages; one cancelled with Ctrl+C is not recorded. No live model call.** | Implemented and approved; PR #55 | `runs.py`, `ask.py`, `main.py`, `app.py`, `upload.py`, `article/pipeline.py`, `article/explorer.py`, `workflows.py`, `docs/workflows.md`, `docs/decisions/0017-one-run-record.md`, `GLOSSARY.md`, `tests/`, `README.md` |
 
 ## Companion: Work Brain template
 

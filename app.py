@@ -245,7 +245,7 @@ def render_diagnostics(outcome: ask.QueryOutcome) -> None:
 
         st.markdown(
             f"**Run** — evidence sufficiency `{outcome.result['evidence_sufficiency']}` · "
-            f"generation model `{settings.llm_model}` · "
+            f"generation model `{outcome.model or settings.llm_model}` · "
             f"prompt `sha256:{outcome.prompt_hash}` · "
             f"passages retrieved `{len(outcome.items)}`"
         )
@@ -404,27 +404,28 @@ def render_error(entry: dict) -> None:
 
 
 def render_turn(entry: dict, key: str = "live") -> None:
+    if entry.get("not_saved"):
+        st.warning(f"This answer could not be saved to the query history: `{entry['not_saved']}`", icon="⚠️")
     if "error" in entry:
         render_error(entry)
     else:
         render_outcome(entry["outcome"], key)
 
 
-def belongs_to(record: dict, document: Document) -> bool:
-    """Runs recorded before documents were named belong to the built-in thesis. A
-    question asked of several sources at once belongs to that collection, not to
-    its first source."""
+def provenance_line(record: dict, sources: list | None) -> str:
+    """Where a recorded question was asked, if not on this page, and which sources a
+    question of several was asked of. Empty for an ordinary question of the page's own."""
+    parts = []
+    if runs.asked_from(record) != runs.WEB:
+        parts.append(f"Asked on the command line (`{runs.asked_from(record)}`)")
     if record.get("collection"):
-        return False
-    return record.get("document_id", settings.document_id) == document.document_id
+        titles = {s.document.document_id: s.document.short_title for s in sources or []}
+        parts.append("Sources searched: " + "; ".join(
+            titles.get(i, f"{i} (no longer in the library)") for i in record["collection"]["document_ids"]))
+    return " · ".join(parts)
 
 
-def asked_of(record: dict, sources: list) -> bool:
-    """A question asked of exactly these sources, in this order (PLAN_V7 §8)."""
-    return (record.get("collection") or {}).get("document_ids") == [s.document.document_id for s in sources]
-
-
-def render_history_sidebar(chunks: list[dict], document: Document, sources: list | None = None) -> dict | None:
+def render_history_sidebar(document: Document, sources: list | None = None) -> dict | None:
     """Past runs, newest first. Returns a record to re-open, or None.
 
     History is read from disk, not from session state, so it survives a browser
@@ -432,9 +433,8 @@ def render_history_sidebar(chunks: list[dict], document: Document, sources: list
     """
     with st.sidebar:
         st.markdown("### Past questions")
-        everything = [r for r in runs.load()
-                      if (asked_of(r, sources) if sources is not None else belongs_to(r, document))]
-        records = everything[:HISTORY_LIMIT]
+        everything = runs.conversation(None if sources is not None else document.document_id)
+        records = everything[::-1][:HISTORY_LIMIT]
 
         if not records:
             st.caption("No questions yet. Ask one and it will be recorded here.")
@@ -442,7 +442,7 @@ def render_history_sidebar(chunks: list[dict], document: Document, sources: list
 
         st.caption(
             f"{len(records)} most recent of {len(everything)} recorded for "
-            f"{'these sources together' if sources is not None else 'this thesis'}. "
+            f"{'several sources together' if sources is not None else 'this thesis'}. "
             "Saved to disk — they survive a refresh."
         )
 
@@ -457,6 +457,8 @@ def render_history_sidebar(chunks: list[dict], document: Document, sources: list
             )
             if record.get("validation_failures"):
                 mark = "⚠️"
+            if runs.asked_from(record) != runs.WEB:
+                label += " (command line)"
             if st.button(
                 f"{mark} {label}",
                 key=f"hist-{index}",
@@ -480,42 +482,38 @@ def render_history_sidebar(chunks: list[dict], document: Document, sources: list
         return selected
 
 
+def history_entry(record: dict, chunks: list[dict], document: Document, sources: list | None) -> dict:
+    """One recorded question as this page shows it. It is re-read through
+    runs.as_outcome, so citations are resolved against the current index rather
+    than replayed from stored text."""
+    entry = {"question": record["question"], "timestamp": record.get("timestamp", ""),
+             "asked": provenance_line(record, sources)}
+    if record.get("error"):
+        return {**entry, "error": record["error"]}
+    outcome, unresolved = runs.as_outcome(record, chunks, document, sources)
+    return {**entry, "outcome": outcome, "unresolved": unresolved}
+
+
 def session_history(chunks: list[dict], document: Document, sources: list | None = None) -> list[dict]:
-    """The conversation, rebuilt from disk on first load.
+    """The conversation, read from the run log.
 
     Streamlit's session_state is per-browser-session, so relying on it alone
     made the whole conversation vanish on a refresh while the records sat safely
     on disk. The recorded runs are the source of truth; session_state is just
-    this tab's view of them.
-
-    Entries are rehydrated through runs.as_outcome, so citations are resolved
-    against the current index rather than replayed from stored text.
+    this tab's view of them. Records added since the last redraw, by this page
+    or by another shell, are read and appended.
     """
-    # One conversation per thesis, and one per set of sources asked together.
+    # One conversation per thesis, and one for every question of several sources. The
+    # key names the ready sources so that the notes are re-read when they change.
     key = ("history::all::" + "|".join(s.document.document_id for s in sources) if sources is not None
            else f"history::{document.document_id}")
-    if key in st.session_state:
-        return st.session_state[key]
-
-    rebuilt: list[dict] = []
-    for record in reversed(runs.load()):  # runs.load is newest-first
-        if not (asked_of(record, sources) if sources is not None else belongs_to(record, document)):
-            continue  # a different thesis, or other sources: not part of this conversation
-        if record.get("error"):
-            rebuilt.append({"question": record["question"], "error": record["error"]})
-            continue
-        outcome, unresolved = runs.as_outcome(record, chunks, document, sources)
-        rebuilt.append(
-            {
-                "question": record["question"],
-                "outcome": outcome,
-                "unresolved": unresolved,
-                "timestamp": record.get("timestamp", ""),
-            }
-        )
-
-    st.session_state[key] = rebuilt
-    return rebuilt
+    records = runs.conversation(None if sources is not None else document.document_id)
+    seen = st.session_state.get(f"seen::{key}", 0)
+    if key not in st.session_state or seen > len(records):               # a new tab, or a log since cleared
+        st.session_state[key], seen = [], 0
+    st.session_state[key] += [history_entry(r, chunks, document, sources) for r in records[seen:]]
+    st.session_state[f"seen::{key}"] = len(records)
+    return st.session_state[key]
 
 
 # ---------------------------------------------------------------------------
@@ -1689,7 +1687,7 @@ def render_chat(document: Document) -> None:
 
     history = session_history(chunks, document, sources)
 
-    jumped = render_history_sidebar(chunks, document, sources)
+    jumped = render_history_sidebar(document, sources)
     if jumped is not None:
         st.session_state.jump_to = jumped.get("timestamp", "")
 
@@ -1706,6 +1704,8 @@ def render_chat(document: Document) -> None:
         with st.chat_message("user"):
             st.markdown(entry["question"])
         with st.chat_message("assistant"):
+            if entry.get("asked"):
+                st.caption(entry["asked"])
             if entry.get("unresolved"):
                 st.warning(
                     "Some passages from this run are no longer in the collection, "
@@ -1722,38 +1722,20 @@ def render_chat(document: Document) -> None:
 
     question = question.strip()
 
-    entry: dict = {"question": question}
+    outcome = error = None
     with st.spinner("Searching the collection…"):
         try:
-            entry["outcome"] = (ask.run_query(question, None, None, collection=sources) if sources is not None
-                                else ask.run_query(question, vectors, chunks, document=document))
+            outcome = (ask.run_query(question, None, None, collection=sources) if sources is not None
+                       else ask.run_query(question, vectors, chunks, document=document))
         except BaseException as exc:  # provider error, auth, network, bad output
-            entry["error"] = f"{type(exc).__name__}: {exc}"
+            error = exc
 
-    # Persist first: the record on disk is the evidence, session_state is only
-    # what this tab is showing.
-    outcome = entry.get("outcome")
-    record = runs.append(
-        question=question,
-        result=outcome.result if outcome else {},
-        items=outcome.items if outcome else [],
-        failures=outcome.failures if outcome else [],
-        prompt_hash=outcome.prompt_hash if outcome else "",
-        manifest=manifest if sources is None else sources[0].manifest,
-        error=entry.get("error"),
-        collection=None if sources is None else {
-            "document_ids": [s.document.document_id for s in sources], "prompt": ask.COLLECTION_PROMPT,
-            "prompt_sha256_12": ask.collection_prompt()[1], "per_source_passages": ask.settings.per_source_passages},
-    )
-    entry["timestamp"] = record.get("timestamp", "")
-    if record.get("_persist_error"):
-        st.warning(
-            "This answer could not be saved to the query history: "
-            f"`{record['_persist_error']}`",
-            icon="⚠️",
-        )
-
-    history.append(entry)
+    # The record on disk is the evidence; the next redraw reads the answer from it.
+    record = runs.record(question=question, manifests=[manifest] if sources is None else [s.manifest for s in sources],
+                         shell=runs.WEB, outcome=outcome, error=error)
+    problem = runs.write_problem(record)
+    if problem:                            # not on disk: this tab is the only place that has it
+        history.append({**history_entry(record, chunks, document, sources), "not_saved": problem})
     st.rerun()
 
 

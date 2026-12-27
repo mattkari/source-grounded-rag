@@ -8,6 +8,7 @@ import pytest
 
 import ask
 import main
+import runs
 
 
 @pytest.fixture
@@ -45,3 +46,6 @@ def test_a_question_that_fails_is_reported_and_the_session_goes_on(session, answ
     assert f"!! query failed: {type(failure).__name__}: {failure}" in shown.err
     assert "FIXTURE answer about the lamp oil ledger ¹." in shown.out
     assert "Session ended — 1 question(s) asked." in shown.out
+    answered, failed = runs.load()                                 # newest first; both are on record
+    assert [r["asked_from"] for r in (failed, answered)] == [runs.MAIN] * 2
+    assert failed["error"] == f"{type(failure).__name__}: {failure}" and "error" not in answered

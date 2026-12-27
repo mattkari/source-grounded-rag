@@ -32,6 +32,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 import ask
+import runs
 from article import checks
 
 PROMPT = "explorer_v1.md"
@@ -371,7 +372,7 @@ def explore(workspace, topic: str, max_steps: int | None = None, on_step=None) -
         try:
             reply = ask.call_explorer(prompt, messages, tools)
         except (Exception, SystemExit) as exc:      # recorded, never retried (hard rule 9)
-            return end(FAILED, f"{type(exc).__name__}: {' '.join(str(exc).split())[:300]}")
+            return end(FAILED, runs.error_text(exc, limit=300))
         entry = {"step": step, "input_tokens": reply["usage"]["input_tokens"],
                  "output_tokens": reply["usage"]["output_tokens"], "calls": []}
         run.steps.append(entry)

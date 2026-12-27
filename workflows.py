@@ -45,7 +45,7 @@ ASK = (
          (("render", "passed"), ("ungrounded", "failed"))),
     Step("ungrounded", "Shown as not grounded; recorded, not retried", PLAIN, (), (("log", ""),)),
     Step("render", "Render: pages from stored provenance", PLAIN, ("ask.render", "ask.page_phrase"), (("log", ""),)),
-    Step("log", "Record the run", PLAIN, ("runs.append",)),
+    Step("log", "Record the run", PLAIN, ("runs.record",)),
 )
 
 ARTICLE = (

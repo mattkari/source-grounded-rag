@@ -1187,6 +1187,7 @@ def test_a_frame_suggestion_sees_only_the_articles_own_text_and_prints_nothing(w
     ("FIXTURE the keeper logged oil [1].", "brackets: the suggestion holds a bracket or a note marker"),
     ("FIXTURE the keeper — the oil came by sea.", "em_dash: the suggestion uses an em dash"),
     (RuntimeError("FIXTURE provider outage"), "the pipeline failed: RuntimeError: FIXTURE provider outage"),
+    (RuntimeError("FIXTURE key sk-" + "F" * 24), "the pipeline failed: RuntimeError: FIXTURE key [REDACTED]"),
     ("", "no_text: the model returned nothing to suggest"),
 ])
 def test_a_suggestion_that_adds_what_the_sections_do_not_hold_is_recorded_and_not_offered(workspace, monkeypatch, frame, reason):

@@ -21,6 +21,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 import ask
+import runs
 from article import assemble, checks, export as article_export, sentences, sources, terms, topics, voice
 from article.assemble import GENERATED, RESEARCHER, SUGGESTED, VERDICTS, FrameElement, SectionDraft
 from documents import Document, default_document
@@ -117,7 +118,7 @@ def _attempt(call, *args) -> tuple[ask.QueryOutcome | None, str | None]:
     try:
         return call(*args), None
     except (Exception, SystemExit) as exc:  # recorded, never retried (hard rule 9)
-        return None, f"{type(exc).__name__}: {' '.join(str(exc).split())[:300]}"
+        return None, runs.error_text(exc, limit=300)
 
 
 def approved_items(workspace: Workspace, approved: list[str], scores: dict[str, float] | None = None) -> list[ask.EvidenceItem]:
@@ -670,7 +671,7 @@ def suggest_frame(workspace: Workspace, draft: Draft, kind: str) -> dict:
         result, system_hash = ask.suggest_from_text(task, f"{prompt}\nARTICLE\n=======\n{body}")
         error = None
     except (Exception, SystemExit) as exc:  # recorded, never retried (hard rule 9)
-        result, system_hash, error = {}, None, f"{type(exc).__name__}: {' '.join(str(exc).split())[:300]}"
+        result, system_hash, error = {}, None, runs.error_text(exc, limit=300)
     text = " ".join((result.get("answer") or "").split())
     problems = []
     if error:

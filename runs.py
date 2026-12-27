@@ -5,9 +5,10 @@ long as a browser session: a refresh loses it. That is fine for chat, and wrong
 for research. PLAN_V2 treats runs as evidence, so a question asked yesterday
 must still be inspectable today.
 
-One record per query, appended as JSON Lines. The shape deliberately matches
-`ask.py --json` so a run captured from the web UI and one captured from the CLI
-are the same artefact.
+One record per question, appended as JSON Lines, whichever shell asked it: the web
+UI, `ask.py` or `main.py` (ADR 0017). `ask.py --json` prints the record it wrote.
+The pipeline itself records nothing: the evaluation and the article writer go
+through it too, and keep records of their own.
 
 What is NOT stored, and why:
 
@@ -39,6 +40,11 @@ from config import settings
 
 SCHEMA_VERSION = 1
 
+# The shells a question can be asked from.
+WEB, ASK, MAIN = "web", "ask.py", "main.py"
+
+_NOT_WRITTEN = "_persist_error"      # added to a returned record only; never stored
+
 _KEY_SHAPED = re.compile(r"\b(?:sk|pk|key)-[A-Za-z0-9_\-]{8,}")
 
 
@@ -51,64 +57,104 @@ def _path() -> Path:
     return settings.runs_path
 
 
-def append(
+def error_text(exc: BaseException, limit: int | None = None) -> str:
+    """An error as every record keeps it: its type and message on one line, redacted."""
+    return f"{type(exc).__name__}: {redact(' '.join(str(exc).split()))[:limit]}"
+
+
+def record(
     *,
     question: str,
-    result: dict,
-    items: list,
-    failures: list[str],
-    prompt_hash: str,
-    manifest: dict,
-    error: str | None = None,
-    collection: dict | None = None,
+    manifests: list[dict],
+    shell: str,
+    outcome=None,
+    error: BaseException | None = None,
 ) -> dict:
-    """Append one run record and return it.
+    """Write down one question and return the record: `outcome` if it was answered or
+    refused, `error` if it failed.
+
+    `manifests` are those of the indexes that were searched, in order. More than
+    one makes it a question of several sources (PLAN_V7 §6): the record then
+    names each source, the instruction it was sent with and the source of every
+    passage, and `document_id` names the first source only.
 
     Never raises into the caller's request path: failing to persist history must
-    not lose the answer the user is waiting for. A write failure is reported in
-    the returned record so the UI can say so honestly.
+    not lose the answer the user is waiting for. `write_problem` says whether it
+    was written, so the shell can say so honestly.
     """
-    record = {
+    import ask
+
+    first = manifests[0]
+    items = outcome.items if outcome else []
+    kept = {
         "schema_version": SCHEMA_VERSION,
         "timestamp": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        "asked_from": shell,
         "question": question,
         "model": settings.llm_model,
         "provider": settings.llm_provider,
-        "embedding_model": manifest.get("embedding_model"),
-        "corpus_text_sha256": manifest.get("corpus_text_sha256"),
-        "document_id": manifest.get("document_id"),
-        "prompt_sha256_12": prompt_hash,
+        "embedding_model": first.get("embedding_model"),
+        "corpus_text_sha256": first.get("corpus_text_sha256"),
+        "document_id": first.get("document_id"),
+        "prompt_sha256_12": outcome.prompt_hash if outcome else "",
         "evidence": [
             {"handle": i.handle, "chunk_id": i.chunk["chunk_id"], "score": float(i.score)}
             for i in items
         ],
-        "result": result,
-        "validation_failures": list(failures),
+        "result": outcome.result if outcome else {},
+        "validation_failures": list(outcome.failures) if outcome else [],
     }
-    if collection:
-        # A question asked of several sources at once (PLAN_V7 §6): which sources, the
-        # instruction it was sent with, and the source of every passage. `document_id`
-        # above then names the first source only, for older readers of this file.
-        record["collection"] = {
-            "document_ids": list(collection["document_ids"]),
-            "prompt": collection["prompt"],
-            "prompt_sha256_12": collection["prompt_sha256_12"],
-            "per_source_passages": collection["per_source_passages"],
+    if len(manifests) > 1:
+        kept["collection"] = {
+            "document_ids": [manifest["document_id"] for manifest in manifests],
+            "prompt": ask.COLLECTION_PROMPT,
+            "prompt_sha256_12": outcome.collection_prompt_hash if outcome else ask.collection_prompt()[1],
+            "per_source_passages": settings.per_source_passages,
         }
-        for entry, item in zip(record["evidence"], items):
+        for entry, item in zip(kept["evidence"], items):
             entry["document_id"] = item.chunk["document_id"]
-    if error:
-        record["error"] = redact(error)
+    if error is not None:
+        kept["error"] = error_text(error)
 
     try:
         path = _path()
         path.parent.mkdir(parents=True, exist_ok=True)
         with path.open("a", encoding="utf-8") as handle:
-            handle.write(json.dumps(record, ensure_ascii=False) + "\n")
+            handle.write(json.dumps(kept, ensure_ascii=False) + "\n")
     except OSError as exc:
-        record["_persist_error"] = f"{type(exc).__name__}: {exc}"
+        kept[_NOT_WRITTEN] = f"{type(exc).__name__}: {exc}"
 
-    return record
+    return kept
+
+
+def write_problem(kept: dict) -> str | None:
+    """Why this record is not in the log, or None if it is."""
+    return kept.get(_NOT_WRITTEN)
+
+
+def as_json(kept: dict) -> str:
+    """The record as the log holds it, for a reader."""
+    return json.dumps({k: v for k, v in kept.items() if k != _NOT_WRITTEN}, indent=1, ensure_ascii=False)
+
+
+def asked_from(kept: dict) -> str:
+    """The shell that asked. Before shells were named only the web UI kept records."""
+    return kept.get("asked_from", WEB)
+
+
+def conversation(document_id: str | None) -> list[dict]:
+    """One document's questions, oldest first; with None, every question that was
+    asked of several sources, whichever they were (ADR 0017).
+
+    A record with no document id is from before documents were named and belongs
+    to the built-in thesis. A several-source question belongs to no one source.
+    """
+    def belongs(kept: dict) -> bool:
+        if document_id is None or kept.get("collection"):
+            return document_id is None and bool(kept.get("collection"))
+        return kept.get("document_id", settings.document_id) == document_id
+
+    return [kept for kept in reversed(load()) if belongs(kept)]
 
 
 def load(limit: int | None = None) -> list[dict]:
@@ -184,6 +230,8 @@ def as_outcome(record: dict, chunks: list[dict], document=None, sources: list | 
         items=items,
         failures=record.get("validation_failures", []),
         prompt_hash=record.get("prompt_sha256_12", ""),
+        collection_prompt_hash=(record.get("collection") or {}).get("prompt_sha256_12"),
+        model=record.get("model"),
     )
     return outcome, unresolved
 

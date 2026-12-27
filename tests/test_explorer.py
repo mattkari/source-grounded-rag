@@ -534,3 +534,19 @@ def test_a_question_and_the_evaluation_never_reach_the_agent(fixture_index, monk
             "explorer_step_max_tokens", "").replace("article/explorer.py", "") or name == "ask.py"
     assert "call_explorer" not in (ROOT / "evaluate.py").read_text(encoding="utf-8")
     assert "explorer" not in (ROOT / "evaluate.py").read_text(encoding="utf-8")
+
+
+# --- errors in a record --------------------------------------------------------------
+
+
+def test_nothing_key_shaped_in_an_error_reaches_an_article_record(workspace, monkeypatch):
+    """A drafted section and an exploration keep their errors on disk (hard rule 3)."""
+    def failing(*args, **kwargs):
+        raise RuntimeError("FIXTURE auth failed for sk-" + "F" * 24)
+
+    monkeypatch.setattr(ask, "call_model", failing)
+    monkeypatch.setattr(ask, "call_explorer", failing)
+
+    said = "RuntimeError: FIXTURE auth failed for [REDACTED]"
+    assert pipeline.draft_section(workspace, "FIXTURE heading", "FIXTURE brief").error == said
+    assert explorer.explore(workspace, TOPIC).stop_detail == said
