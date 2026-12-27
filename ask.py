@@ -422,17 +422,22 @@ def validate(result: dict, items: list[EvidenceItem]) -> list[str]:
         + result.get("ai_interpretation", [])
         + result.get("limitations", [])
     )
+    # What the collection does not cover is printed as well, so it is held to the same
+    # rules (ADR 0016). It supports no claim, so a handle in it grounds nothing.
+    gaps = " ".join(result.get("unsupported_by_evidence", []))
+    printed = f"{body} {gaps}"
     used = {f"E{n}" for n in MARKER_RE.findall(body)} | {
         c.strip("[]") for c in result.get("citations_used", [])
     }
-    unresolvable = sorted(u for u in used if u not in supplied)
+    named = used | {f"E{n}" for n in MARKER_RE.findall(gaps)}
+    unresolvable = sorted(u for u in named if u not in supplied)
     if unresolvable:
         failures.append(f"citation_hallucination: {unresolvable} not in the evidence set")
 
     # A joined bracket resolves to nothing, yet `citations_used` may still list its
     # parts, so the check above passes. Without this one the bracket is printed raw:
     # an opaque handle in front of the reader, on a sentence with no note at all.
-    malformed = malformed_handles(body)
+    malformed = malformed_handles(printed)
     if malformed:
         failures.append(
             f"malformed_handle: {malformed} is not a single [En] marker; one handle per bracket"
@@ -460,7 +465,7 @@ def validate(result: dict, items: list[EvidenceItem]) -> list[str]:
         )
 
     # The model never receives a page number, so any it emits is fabricated.
-    invented = PAGE_CLAIM_RE.findall(body)
+    invented = PAGE_CLAIM_RE.findall(printed)
     if invented:
         failures.append(f"invented_page_reference: model emitted {invented}")
 
@@ -588,7 +593,7 @@ def render(question: str, result: dict, items: list[EvidenceItem], verbose: bool
     if result.get("unsupported_by_evidence"):
         out.append("\nNOT COVERED BY THE COLLECTION")
         for line in result["unsupported_by_evidence"]:
-            out.append(f"  • {line}")
+            out.append(f"  • {substitute_markers(line, order)}")
 
     if result.get("ai_interpretation"):
         out.append("\n[AI INTERPRETATION] — inference beyond what the source states;")

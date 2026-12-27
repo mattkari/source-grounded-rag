@@ -326,6 +326,21 @@ def test_an_interrupt_stops_the_run_and_keeps_what_was_measured(harness):
     assert [json.loads(line)["question_id"] for line in jsonl.read_text(encoding="utf-8").splitlines()] == ["F001"]
 
 
+def test_a_violation_in_a_gap_line_is_counted_and_the_answer_is_not_certified(harness):
+    harness.use({
+        "lighthouse": {**GROUNDED, "unsupported_by_evidence": ["FIXTURE the price [E1, E2], see p. 412."]},
+        "FIXTURE": REFUSAL,
+    })
+    result = harness.run()
+    summary = result.summary_path.read_text(encoding="utf-8")
+
+    assert [f.split(":")[0] for f in result.records[0]["validation_failures"]] == [
+        "malformed_handle", "invented_page_reference"]
+    assert "| Any contract violation | all questions run | 1/4 (25%) |" in summary
+    assert "| malformed_handle | 1/4 (25%) |" in summary and "| invented_page_reference | 1/4 (25%) |" in summary
+    assert "Answers that also passed every validation check: 0/4 (0%)." in summary
+
+
 def test_nothing_key_shaped_reaches_the_run_record(harness):
     secret = "sk-" + "F" * 24
     harness.use({"FIXTURE": RuntimeError(f"FIXTURE auth failed for {secret}\nsecond line")})

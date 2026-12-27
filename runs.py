@@ -30,6 +30,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
@@ -37,6 +38,13 @@ from pathlib import Path
 from config import settings
 
 SCHEMA_VERSION = 1
+
+_KEY_SHAPED = re.compile(r"\b(?:sk|pk|key)-[A-Za-z0-9_\-]{8,}")
+
+
+def redact(text: str) -> str:
+    """The text with anything key-shaped taken out: no credential reaches a record (hard rule 3)."""
+    return _KEY_SHAPED.sub("[REDACTED]", text)
 
 
 def _path() -> Path:
@@ -90,7 +98,7 @@ def append(
         for entry, item in zip(record["evidence"], items):
             entry["document_id"] = item.chunk["document_id"]
     if error:
-        record["error"] = error
+        record["error"] = redact(error)
 
     try:
         path = _path()

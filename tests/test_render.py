@@ -107,6 +107,16 @@ def test_an_answer_never_prints_a_raw_handle(items, answer, bracket):
     assert "lamp oil ¹." in shown or "lamp oil¹." in shown or "¹" in shown        # the good note still resolves
 
 
+@pytest.mark.parametrize("bracket", ["[E1, E2]", "[E1-E3]", "[E9]"])
+def test_a_gap_line_never_prints_a_raw_handle(items, answer, bracket):
+    """`unsupported_by_evidence` is printed too, so the same guard stands behind it."""
+    result = answer(unsupported_by_evidence=[f"FIXTURE the oil's price [E1], and its seller {bracket}."])
+
+    shown = ask.render("FIXTURE question?", result, items, verbose=False).split("RETRIEVAL DIAGNOSTICS")[0]
+
+    assert f"FIXTURE the oil's price ¹, and its seller {ask.UNRESOLVED_NOTE}." in shown
+
+
 def test_scrubbing_leaves_resolved_notes_and_ordinary_brackets_alone():
     assert ask.scrub_handles("FIXTURE one [1] and [sic] and ¹.") == "FIXTURE one [1] and [sic] and ¹."
     assert ask.scrub_handles("FIXTURE [E1, E2] and [E3].") == f"FIXTURE {ask.UNRESOLVED_NOTE} and {ask.UNRESOLVED_NOTE}."

@@ -120,7 +120,7 @@ def test_a_combined_handle_fails_validation_even_when_citations_used_lists_its_p
     assert bracket in failures[0] and "one handle per bracket" in failures[0]
 
 
-@pytest.mark.parametrize("field", ["limitations", "ai_interpretation"])
+@pytest.mark.parametrize("field", ["limitations", "ai_interpretation", "unsupported_by_evidence"])
 def test_a_combined_handle_is_found_in_every_field_that_is_printed(items, answer, field):
     result = answer(**{field: ["FIXTURE a further line [E1, E2]."]})
 
@@ -133,3 +133,21 @@ def test_separate_handles_and_ordinary_brackets_are_not_malformed(items, answer)
 
     assert ask.validate(result, items) == []
     assert ask.malformed_handles("FIXTURE [E1] and [1] and [see Example 2] and [E 12, E3] and [e4]") == ["[E 12, E3]", "[e4]"]
+
+
+@pytest.mark.parametrize(("line", "failure"), [
+    ("FIXTURE the price of the oil [E9].", "citation_hallucination:"),
+    ("FIXTURE the price of the oil, p. 412.", "invented_page_reference:"),
+])
+def test_a_gap_line_is_checked_like_the_rest_of_the_answer(items, answer, line, failure):
+    failures = ask.validate(answer(unsupported_by_evidence=[line]), items)
+
+    assert len(failures) == 1 and failures[0].startswith(failure)
+
+
+def test_a_handle_in_a_gap_line_does_not_ground_an_answer_that_cites_nothing(items, answer):
+    """A gap says what the passages lack, so citing one there supports no claim."""
+    result = answer(answer="FIXTURE fluent prose.", citations_used=[],
+                    unsupported_by_evidence=["FIXTURE the price, which [E1] leaves out."])
+
+    assert [f.split(":")[0] for f in ask.validate(result, items)] == ["ungrounded_answer"]
