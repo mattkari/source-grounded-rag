@@ -53,7 +53,9 @@ def test_a_question_that_fails_is_recorded_and_reported_in_one_line(cli, failure
     code, out, err = cli(failure)
 
     assert code == 1 and out == "" and err == f"!! query failed: {said}\n"
-    assert [r["error"] for r in runs.load()] == [said]
+    (record,) = runs.load()
+    assert (record["error"], record["failed_at"]) == (said, "generation")
+    assert len(record["evidence"]) == ask.settings.top_k           # what it had found is kept
 
 
 def test_with_json_a_failed_question_prints_its_record(cli):

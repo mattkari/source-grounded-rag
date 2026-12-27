@@ -58,7 +58,9 @@ def _path() -> Path:
 
 
 def error_text(exc: BaseException, limit: int | None = None) -> str:
-    """An error as every record keeps it: its type and message on one line, redacted."""
+    """An error as every record keeps it: its type and message on one line, redacted.
+    A question that failed in the pipeline is described by what went wrong there."""
+    exc = getattr(exc, "failure", exc)          # ask.QuestionFailed
     return f"{type(exc).__name__}: {redact(' '.join(str(exc).split()))[:limit]}"
 
 
@@ -71,7 +73,8 @@ def record(
     error: BaseException | None = None,
 ) -> dict:
     """Write down one question and return the record: `outcome` if it was answered or
-    refused, `error` if it failed.
+    refused, `error` if it failed. A failure in the pipeline (`ask.QuestionFailed`)
+    is recorded with the stage that failed and the passages found before it.
 
     `manifests` are those of the indexes that were searched, in order. More than
     one makes it a question of several sources (PLAN_V7 §6): the record then
@@ -85,7 +88,7 @@ def record(
     import ask
 
     first = manifests[0]
-    items = outcome.items if outcome else []
+    items = outcome.items if outcome else getattr(error, "items", [])
     kept = {
         "schema_version": SCHEMA_VERSION,
         "timestamp": datetime.now(timezone.utc).isoformat(timespec="seconds"),
@@ -115,6 +118,8 @@ def record(
             entry["document_id"] = item.chunk["document_id"]
     if error is not None:
         kept["error"] = error_text(error)
+        if hasattr(error, "stage"):
+            kept["failed_at"] = error.stage
 
     try:
         path = _path()
