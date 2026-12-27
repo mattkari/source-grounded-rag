@@ -1048,3 +1048,83 @@ def test_a_reopened_answer_names_the_model_that_gave_it(view, monkeypatch):
     ask_view(view)
 
     assert "generation model `fixture-older-model`" in all_text(view)
+
+
+# --- choosing the model (ADR 0019) ---------------------------------------------------
+
+
+@pytest.fixture
+def two_models(monkeypatch):
+    """A second model on the list, and a stand-in that says which model it was asked as."""
+    import config
+
+    monkeypatch.setattr(config, "settings", dataclasses.replace(config.settings, llm_model_choices=("fixture-other",)))
+    asked = []
+
+    def model(question, items, model=None):
+        asked.append(model)
+        return payload("FIXTURE an answer [E1].", ["E1"]), "fixturehash"
+
+    monkeypatch.setattr(ask, "call_model", model)
+    return asked
+
+
+def model_picker(at):
+    return next((s for s in at.selectbox if s.label == "Model"), None)
+
+
+def ask_on(at, question):
+    at.chat_input[0].set_value(question)
+    at.run()
+    assert not at.exception
+    return at
+
+
+def test_with_one_model_configured_the_page_offers_no_choice_and_names_none(view):
+    ask_on(ask_view(view), "FIXTURE-A what does the ledger say?")
+
+    assert model_picker(view) is None and "Model: `" not in all_text(view)
+
+
+def test_a_chosen_model_answers_is_recorded_and_is_named_under_its_answer(view, two_models):
+    picker = model_picker(ask_view(view))
+    assert picker.options == [f"{settings.llm_model} (default)", "fixture-other"] and picker.value == settings.llm_model
+
+    ask_on(view, "FIXTURE first?")
+    model_picker(view).set_value("fixture-other")
+    view.run()
+    ask_on(view, "FIXTURE second?")
+
+    assert two_models == [settings.llm_model, "fixture-other"]
+    assert [r["model"] for r in runs.conversation(settings.document_id)] == [settings.llm_model, "fixture-other"]
+    assert f"Model: `{settings.llm_model}`" in all_text(view) and "Model: `fixture-other`" in all_text(view)
+
+
+def test_the_choice_belongs_to_the_tab_and_outlasts_a_change_of_view(view, two_models):
+    model_picker(ask_view(view)).set_value("fixture-other")
+    view.run()
+    view.radio(key="view").set_value("Thesis library")
+    view.run()
+    assert model_picker(ask_view(view)).value == "fixture-other"
+
+    other_tab = AppTest.from_file(str(ROOT / "app.py"), default_timeout=180).run()
+    ask_on(other_tab, "FIXTURE from the other tab?")
+    ask_on(view, "FIXTURE from this one?")
+    assert two_models == [settings.llm_model, "fixture-other"]
+
+
+def test_a_model_that_fails_is_shown_and_recorded_and_no_other_is_tried(view, two_models, monkeypatch):
+    asked = []
+
+    def unknown(question, items, model=None):
+        asked.append(model)
+        raise RuntimeError("FIXTURE no such model")
+
+    monkeypatch.setattr(ask, "call_model", unknown)
+    model_picker(ask_view(view)).set_value("fixture-other")
+    view.run()
+    ask_on(view, "FIXTURE to a model that is not there?")
+    (record,) = runs.conversation(settings.document_id)
+
+    assert asked == ["fixture-other"] and record["model"] == "fixture-other" and record["evidence"]
+    assert "RuntimeError: FIXTURE no such model" in all_text(view) and "Model: `fixture-other`" in all_text(view)

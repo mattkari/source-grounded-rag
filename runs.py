@@ -94,7 +94,7 @@ def record(
         "timestamp": datetime.now(timezone.utc).isoformat(timespec="seconds"),
         "asked_from": shell,
         "question": question,
-        "model": settings.llm_model,
+        "model": getattr(outcome or error, "model", None) or settings.llm_model,
         "provider": settings.llm_provider,
         "embedding_model": first.get("embedding_model"),
         "corpus_text_sha256": first.get("corpus_text_sha256"),
