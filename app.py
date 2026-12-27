@@ -196,30 +196,27 @@ def collection_or_stop(document: Document):
 # ---------------------------------------------------------------------------
 
 
-def marked(text: str, order: dict[str, int]) -> str:
-    """ask.substitute_markers, plus a non-breaking space so a lone superscript
-    reference can never wrap to a line of its own."""
-    return re.sub(
-        rf"\s+([{SUPERSCRIPTS}]+)", " \\1", ask.substitute_markers(text, order)
-    )
+def marked(text: str) -> str:
+    """A non-breaking space before a superscript, so that a lone reference can never
+    wrap to a line of its own."""
+    return re.sub(rf"\s+([{SUPERSCRIPTS}]+)", "\u00a0\\1", text)
 
 
-def sources_line(order: dict[str, int], items: list[ask.EvidenceItem]) -> str:
+def sources_line(notes: list[tuple[int, ask.EvidenceItem]]) -> str:
     """"Sources: [1] pp. 88–89, [2] p. 86" — pages from provenance, never invented.
 
     A reference-list source is marked here too, not only in the full citation:
     the short line is the one a reader actually reads.
     """
     parts = []
-    for handle, n in sorted(order.items(), key=lambda kv: kv[1]):
-        item = next(i for i in items if i.handle == handle)
+    for n, item in notes:
         tag = " *(reference list)*" if ask.is_apparatus(item.chunk) else ""
         parts.append(f"**[{n}]** {ask.page_phrase(item.chunk)}{tag}")
     return "Sources: " + ", ".join(parts)
 
 
-def bullets(lines: list[str], order: dict[str, int]) -> str:
-    return "\n".join(f"- {marked(line, order)}" for line in lines)
+def bullets(lines: list[str]) -> str:
+    return "\n".join(f"- {marked(line)}" for line in lines)
 
 
 def render_diagnostics(outcome: ask.QueryOutcome) -> None:
@@ -302,27 +299,19 @@ COPY_SCRIPT = """
 def copy_text(outcome: ask.QueryOutcome) -> str:
     """What a copied answer carries: the question, the answer, its limits and its
     sources, so it cannot arrive somewhere without its citations. Notes and pages
-    come from the same functions the page uses (`ask.substitute_markers`,
-    `ask.footnote`): nothing here resolves a page. Retrieval diagnostics are for
-    evaluators and are left out."""
-    result, items = outcome.result, outcome.items
-    order = ask.assign_order(result, items)
-    lines = [outcome.question, ""]
-    if result["evidence_sufficiency"] == "insufficient" or result.get("answer") is None:
-        lines.append(REFUSAL_HEADING)
-    else:
-        lines.append(ask.substitute_markers(result["answer"], order))
-    if result.get("limitations"):
-        lines += ["", "Limits of this answer:"] + [f"- {ask.substitute_markers(line, order)}" for line in result["limitations"]]
-    if result.get("unsupported_by_evidence"):
-        lines += ["", "Not covered by the collection:"] + [f"- {ask.substitute_markers(line, order)}" for line in result["unsupported_by_evidence"]]
-    if result.get("ai_interpretation"):
+    come from the same reading the page uses: nothing here resolves a page. Retrieval
+    diagnostics are for evaluators and are left out."""
+    reading = outcome.reading()
+    lines = [outcome.question, "", REFUSAL_HEADING if reading.refused else reading.answer]
+    if reading.limits:
+        lines += ["", "Limits of this answer:"] + [f"- {line}" for line in reading.limits]
+    if reading.gaps:
+        lines += ["", "Not covered by the collection:"] + [f"- {line}" for line in reading.gaps]
+    if reading.interpretation:
         lines += ["", "AI interpretation (the assistant's own inference, not the author's stated position):"]
-        lines += [f"- {ask.substitute_markers(line, order)}" for line in result["ai_interpretation"]]
-    if order:
-        lines += ["", "Sources:"]
-        for handle, n in sorted(order.items(), key=lambda pair: pair[1]):
-            lines.append(ask.footnote(n, next(item for item in items if item.handle == handle)))
+        lines += [f"- {line}" for line in reading.interpretation]
+    if reading.notes:
+        lines += ["", "Sources:"] + [ask.footnote(n, item) for n, item in reading.notes]
     if not outcome.grounded:
         lines += ["", UNGROUNDED_NOTICE]
     return "\n".join(lines)
@@ -352,40 +341,34 @@ def copy_block(outcome: ask.QueryOutcome, key: str) -> None:
 
 
 def render_outcome(outcome: ask.QueryOutcome, key: str = "live") -> None:
-    result, items = outcome.result, outcome.items
-    order = ask.assign_order(result, items)
-    sufficiency = result["evidence_sufficiency"]
+    reading = outcome.reading()
 
-    if sufficiency == "insufficient" or result.get("answer") is None:
+    if reading.refused:
         # A refusal is correct behaviour, not a system failure — st.warning, and
         # the notice is composed by ask.refusal_notice from retrieval metadata.
-        notice = ask.refusal_notice(items).split("\n\n")
+        notice = ask.refusal_notice(outcome.items).split("\n\n")
         body = [p for p in notice if not p.startswith("REFUSAL")]  # heading says it
         st.warning(f"**{REFUSAL_HEADING}**\n\n" + "\n\n".join(body), icon="⚖️")
     else:
-        if sufficiency == "partial":
+        if reading.sufficiency == "partial":
             st.caption("Partial evidence — the collection answers part of this question.")
-        st.markdown(marked(result["answer"], order))
+        st.markdown(marked(reading.answer))
 
-    if result.get("limitations"):
+    if reading.limits:
         st.markdown("**Limits of this answer**")
-        st.markdown(bullets(result["limitations"], order))
+        st.markdown(bullets(reading.limits))
 
-    if result.get("unsupported_by_evidence"):
+    if reading.gaps:
         st.markdown("**Not covered by the collection**")
-        st.markdown(bullets(result["unsupported_by_evidence"], order))
+        st.markdown(bullets(reading.gaps))
 
-    if result.get("ai_interpretation"):
-        st.info(
-            INTERPRETATION_HEADING + "\n\n" + bullets(result["ai_interpretation"], order),
-            icon="🧠",
-        )
+    if reading.interpretation:
+        st.info(INTERPRETATION_HEADING + "\n\n" + bullets(reading.interpretation), icon="🧠")
 
-    if order:
-        st.markdown(sources_line(order, items))
+    if reading.notes:
+        st.markdown(sources_line(reading.notes))
         with st.expander("Show full citation details"):
-            for handle, n in sorted(order.items(), key=lambda kv: kv[1]):
-                item = next(i for i in items if i.handle == handle)
+            for n, item in reading.notes:
                 st.markdown(ask.footnote(n, item))
 
     if not outcome.grounded:
@@ -467,7 +450,9 @@ def render_history_sidebar(document: Document, sources: list | None = None) -> d
             stamp = record.get("timestamp", "")[:16].replace("T", " ")
             question = record.get("question", "(no question)")
             label = question if len(question) <= 70 else question[:67] + "…"
-            sufficiency = (record.get("result") or {}).get("evidence_sufficiency", "?")
+            # A failed question may hold what the model returned, but that is no verdict.
+            result = record.get("result")
+            sufficiency = result.get("evidence_sufficiency", "?") if isinstance(result, dict) and not record.get("error") else "?"
             mark = {"sufficient": "✅", "partial": "◐", "insufficient": "⚖️"}.get(
                 sufficiency, "•"
             )
@@ -506,7 +491,10 @@ def history_entry(record: dict, chunks: list[dict], document: Document, sources:
              "asked": provenance_line(record, sources), "model": record.get("model")}
     if record.get("error"):
         return {**entry, "error": record["error"]}
-    outcome, unresolved = runs.as_outcome(record, chunks, document, sources)
+    try:
+        outcome, unresolved = runs.as_outcome(record, chunks, document, sources)
+    except ask.SchemaViolation as exc:         # recorded before answers were held to their shape
+        return {**entry, "error": runs.error_text(exc)}
     return {**entry, "outcome": outcome, "unresolved": unresolved}
 
 

@@ -93,11 +93,6 @@ def test_several_violations_are_all_reported(items, answer):
     ]
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="Known gap in ask.PAGE_CLAIM_RE: it matches 'p. 12' but not the word 'page 12'. "
-    "Reported in the E1 pull request; ask.py is outside this sprint's scope.",
-)
 def test_a_spelled_out_page_reference_is_flagged(items, answer):
     result = answer(answer="FIXTURE claim, see page 12 [E1].")
     assert any(f.startswith("invented_page_reference") for f in ask.validate(result, items))

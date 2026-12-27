@@ -15,7 +15,6 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
-import re
 import sys
 from dataclasses import dataclass
 
@@ -23,61 +22,13 @@ import numpy as np
 from anthropic import Anthropic
 
 import runs
+from answer import (  # the answer contract (ADR 0020); other modules reach it through here
+    ANSWER_SCHEMA, MARKER_RE, PAGE_CLAIM_RE, UNRESOLVED_NOTE, Reading, SchemaViolation, assign_order, is_refusal,
+    malformed_handles, read, require_shape, scrub_handles, shape_problems, substitute_markers, texts, validate,
+)
 from config import settings
 from documents import Document, default_document
 from embeddings import active_model_name, embed_texts
-
-MARKER_RE = re.compile(r"\[E(\d+)\]")
-# Any bracket whose content opens like a handle. Exactly `[En]` is a handle; anything
-# else that opens this way ("[E1, E2]", "[E1-E3]", "[e4]") is a malformed one (ADR 0006).
-_BRACKET_RE = re.compile(r"\[([^\[\]]*)\]")
-_LOOKS_LIKE_HANDLE = re.compile(r"\s*[Ee]\s*\d")
-_HANDLE_BODY = re.compile(r"E\d+")
-UNRESOLVED_NOTE = "[unresolved note]"
-
-
-def malformed_handles(text: str) -> list[str]:
-    """Brackets that open like an evidence handle and are not exactly one `[En]`."""
-    return [
-        match.group(0) for match in _BRACKET_RE.finditer(text)
-        if _LOOKS_LIKE_HANDLE.match(match.group(1)) and not _HANDLE_BODY.fullmatch(match.group(1))
-    ]
-
-
-def scrub_handles(text: str) -> str:
-    """The renderers' last guard: no bracket that looks like a handle is shown to a
-    reader. Validation should already have stopped it; this holds if it did not.
-    The bracket is replaced by a fixed marker; no other character is changed."""
-    return _BRACKET_RE.sub(
-        lambda match: UNRESOLVED_NOTE if _LOOKS_LIKE_HANDLE.match(match.group(1)) else match.group(0), text
-    )
-PAGE_CLAIM_RE = re.compile(r"\b(?:p{1,2})\.\s*\d+", re.IGNORECASE)
-SUPERSCRIPTS = str.maketrans("0123456789", "⁰¹²³⁴⁵⁶⁷⁸⁹")
-
-ANSWER_SCHEMA = {
-    "type": "object",
-    "properties": {
-        "evidence_sufficiency": {
-            "type": "string",
-            "enum": ["sufficient", "partial", "insufficient"],
-        },
-        "answer": {"anyOf": [{"type": "string"}, {"type": "null"}]},
-        "limitations": {"type": "array", "items": {"type": "string"}},
-        "ai_interpretation": {"type": "array", "items": {"type": "string"}},
-        "unsupported_by_evidence": {"type": "array", "items": {"type": "string"}},
-        "citations_used": {"type": "array", "items": {"type": "string"}},
-    },
-    "required": [
-        "evidence_sufficiency",
-        "answer",
-        "limitations",
-        "ai_interpretation",
-        "unsupported_by_evidence",
-        "citations_used",
-    ],
-    "additionalProperties": False,
-}
-
 
 @dataclass
 class EvidenceItem:
@@ -414,70 +365,6 @@ def _call_ollama(system_prompt: str, user_content: str, model: str) -> dict:
 
 
 # ---------------------------------------------------------------------------
-# Post-generation validation (blocking) — PLAN_V2 §13.5
-# ---------------------------------------------------------------------------
-
-
-def validate(result: dict, items: list[EvidenceItem]) -> list[str]:
-    failures: list[str] = []
-    supplied = {item.handle for item in items}
-
-    body = " ".join(
-        [result.get("answer") or ""]
-        + result.get("ai_interpretation", [])
-        + result.get("limitations", [])
-    )
-    # What the collection does not cover is printed as well, so it is held to the same
-    # rules (ADR 0016). It supports no claim, so a handle in it grounds nothing.
-    gaps = " ".join(result.get("unsupported_by_evidence", []))
-    printed = f"{body} {gaps}"
-    used = {f"E{n}" for n in MARKER_RE.findall(body)} | {
-        c.strip("[]") for c in result.get("citations_used", [])
-    }
-    named = used | {f"E{n}" for n in MARKER_RE.findall(gaps)}
-    unresolvable = sorted(u for u in named if u not in supplied)
-    if unresolvable:
-        failures.append(f"citation_hallucination: {unresolvable} not in the evidence set")
-
-    # A joined bracket resolves to nothing, yet `citations_used` may still list its
-    # parts, so the check above passes. Without this one the bracket is printed raw:
-    # an opaque handle in front of the reader, on a sentence with no note at all.
-    malformed = malformed_handles(printed)
-    if malformed:
-        failures.append(
-            f"malformed_handle: {malformed} is not a single [En] marker; one handle per bracket"
-        )
-
-    sufficiency = result.get("evidence_sufficiency")
-    if sufficiency == "insufficient":
-        if result.get("answer") is not None:
-            failures.append("contract: insufficient requires answer=null")
-        if result.get("citations_used"):
-            failures.append("contract: insufficient requires empty citations_used")
-    if sufficiency == "partial" and not result.get("limitations"):
-        failures.append("contract: partial requires non-empty limitations")
-
-    # A claim of sufficiency with nothing cited is ungrounded prose, whatever
-    # its provenance. Without this check an answer that never references the
-    # evidence it was given passes validation and is presented as
-    # source-grounded — the exact failure this project exists to prevent.
-    # Observed from a small local model, which produced fluent text carrying no
-    # [En] handle at all.
-    if sufficiency in {"sufficient", "partial"} and not used:
-        failures.append(
-            f"ungrounded_answer: evidence_sufficiency={sufficiency} but no evidence handle "
-            "was cited in the answer, interpretation or limitations"
-        )
-
-    # The model never receives a page number, so any it emits is fabricated.
-    invented = PAGE_CLAIM_RE.findall(printed)
-    if invented:
-        failures.append(f"invented_page_reference: model emitted {invented}")
-
-    return failures
-
-
-# ---------------------------------------------------------------------------
 # Reader-facing rendering — the ONLY place page numbers are produced
 # ---------------------------------------------------------------------------
 
@@ -531,30 +418,6 @@ def footnote(index: int, item: EvidenceItem) -> str:
     return f"{index}. " + ", ".join(parts) + "." + suffix
 
 
-def substitute_markers(text: str, order: dict[str, int]) -> str:
-    def swap(match: re.Match) -> str:
-        handle = f"E{match.group(1)}"
-        n = order.get(handle)
-        return str(n).translate(SUPERSCRIPTS) if n else match.group(0)
-
-    return scrub_handles(MARKER_RE.sub(swap, text))
-
-
-def assign_order(result: dict, items: list[EvidenceItem]) -> dict[str, int]:
-    supplied = {item.handle for item in items}
-    body = " ".join(
-        [result.get("answer") or ""]
-        + result.get("ai_interpretation", [])
-        + result.get("limitations", [])
-    )
-    order: dict[str, int] = {}
-    for n in MARKER_RE.findall(body):
-        handle = f"E{n}"
-        if handle in supplied and handle not in order:
-            order[handle] = len(order) + 1
-    return order
-
-
 def refusal_notice(items: list[EvidenceItem]) -> str:
     """Composed from retrieval metadata by code — not written by the model."""
     seen: list[str] = []
@@ -580,36 +443,26 @@ def render(question: str, result: dict, items: list[EvidenceItem], verbose: bool
     out.append(f"QUESTION: {question}")
     out.append(rule)
 
-    sufficiency = result["evidence_sufficiency"]
-    out.append(f"\nEvidence sufficiency: {sufficiency.upper()}\n")
+    reading = read(result, items)
+    out.append(f"\nEvidence sufficiency: {reading.sufficiency.upper()}\n")
+    out.append(refusal_notice(items) if reading.refused else reading.answer)
 
-    order = assign_order(result, items)
-
-    if sufficiency == "insufficient" or result.get("answer") is None:
-        out.append(refusal_notice(items))
-    else:
-        out.append(substitute_markers(result["answer"], order))
-
-    if result.get("limitations"):
+    if reading.limits:
         out.append("\nLIMITS OF THIS ANSWER")
-        for line in result["limitations"]:
-            out.append(f"  • {substitute_markers(line, order)}")
+        out += [f"  • {line}" for line in reading.limits]
 
-    if result.get("unsupported_by_evidence"):
+    if reading.gaps:
         out.append("\nNOT COVERED BY THE COLLECTION")
-        for line in result["unsupported_by_evidence"]:
-            out.append(f"  • {substitute_markers(line, order)}")
+        out += [f"  • {line}" for line in reading.gaps]
 
-    if result.get("ai_interpretation"):
+    if reading.interpretation:
         out.append("\n[AI INTERPRETATION] — inference beyond what the source states;")
         out.append("not the author's published position.")
-        for line in result["ai_interpretation"]:
-            out.append(f"  • {substitute_markers(line, order)}")
+        out += [f"  • {line}" for line in reading.interpretation]
 
-    if order:
+    if reading.notes:
         out.append("\n" + "─" * 30)
-        for handle, n in sorted(order.items(), key=lambda kv: kv[1]):
-            item = next(i for i in items if i.handle == handle)
+        for n, item in reading.notes:
             out.append(footnote(n, item))
             if verbose:
                 out.append(f"     chunk_id: {item.chunk['chunk_id']}")
@@ -658,6 +511,9 @@ class QueryOutcome:
         # With nothing retrieved there is nothing to be grounded in.
         return self.evidence_retrieved and not self.failures
 
+    def reading(self) -> Reading:
+        return read(self.result, self.items)
+
     def rendered(self, verbose: bool = False) -> str:
         if not self.evidence_retrieved:
             raise RuntimeError(
@@ -684,6 +540,8 @@ class QuestionFailed(Exception):
                  model: str | None = None) -> None:
         super().__init__(f"{stage} failed: {type(failure).__name__}: {failure}")
         self.stage, self.items, self.failure, self.model = stage, items, failure, model
+        # What the model returned, when it returned something that is not an answer.
+        self.result = getattr(failure, "result", None)
 
 
 def run_query(
@@ -742,6 +600,7 @@ def run_query(
         stage = GENERATION
         result, prompt_hash = _generate(question, items, instructions, model)
         stage = VALIDATION
+        require_shape(result)
         failures = validate(result, items)
     except CollectionRefused:
         raise                                   # never asked, so there is no failure to describe
@@ -779,6 +638,7 @@ def draft_from_evidence(
     It is not a second pipeline, and no shell exposes it.
     """
     result, prompt_hash = _generate(question, items, instructions)
+    require_shape(result)
     return QueryOutcome(
         question=question,
         result=result,
@@ -797,7 +657,9 @@ def suggest_from_text(task: str, instructions: str) -> tuple[dict, str]:
     rendered as one: the caller checks it and shows it to the researcher as a
     suggestion to edit. No shell exposes it.
     """
-    return _generate(task, [], instructions)
+    result, prompt_hash = _generate(task, [], instructions)
+    require_shape(result)
+    return result, prompt_hash
 
 
 def main(argv: list[str] | None = None) -> int:

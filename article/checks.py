@@ -15,6 +15,8 @@ import hashlib
 import re
 from pathlib import Path
 
+import answer as contract
+
 PROMPTS = Path(__file__).resolve().parent.parent / "prompts"
 SECTION_PROMPT = "article_section_v2.md"
 # The same rules for a section drafted from several sources (PLAN_V7 §7): one source a sentence.
@@ -52,10 +54,6 @@ def load_prompt(name: str) -> tuple[str, str]:
 
 def sentences(text: str) -> list[str]:
     return [m.group(0).strip() for line in text.split("\n") for m in _SENTENCE.finditer(line) if m.group(0).strip()]
-
-
-def _texts(result: dict) -> list[str]:
-    return [result.get("answer") or "", *result.get("limitations", []), *result.get("ai_interpretation", [])]
 
 
 def handle_as_subject(text: str) -> list[str]:
@@ -111,7 +109,7 @@ def quotation_failures(text: str) -> list[str]:
 def prose_failures(result: dict) -> list[str]:
     """Why this payload may not be printed in an article, as recorded reasons."""
     failures = quotation_failures(result.get("answer") or "")
-    subjects = [hit for text in _texts(result) for hit in handle_as_subject(text)]
+    subjects = [hit for text in contract.texts(result) for hit in handle_as_subject(text)]
     if subjects:
         shown = "; ".join(f"“{hit}”" for hit in subjects[:3])
         failures.insert(0, f"handle_used_as_subject: a note marker stands where a noun should ({shown})")
