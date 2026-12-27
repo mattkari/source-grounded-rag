@@ -126,7 +126,7 @@ def main() -> int:
             # Abandon this question, keep the session alive.
             print("\n(cancelled)\n")
             continue
-        except Exception as exc:  # provider error, malformed output, network
+        except (Exception, SystemExit) as exc:  # provider error, refusal, malformed output, network
             # Never swallow a failure: report it and keep the loop usable.
             print(f"\n!! query failed: {type(exc).__name__}: {exc}\n", file=sys.stderr)
             continue
