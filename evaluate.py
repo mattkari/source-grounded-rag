@@ -59,6 +59,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 import ask
+import runs
 from config import ROOT, settings
 from evaluation import metrics
 from scripts import check_gold
@@ -96,7 +97,6 @@ NOT_APPLICABLE = "no retrieval in this condition"
 _PAGE_REFERENCE = re.compile(r"\b(?:pp?\.|pages?)\s*(\d{1,4})(?:\s*[–-]\s*(\d{1,4}))?", re.IGNORECASE)
 _MODEL_TEXT_FIELDS = ("answer", "limitations", "ai_interpretation", "unsupported_by_evidence")
 
-_KEY_SHAPED = re.compile(r"\b(?:sk|pk|key)-[A-Za-z0-9_\-]{8,}")
 _ERROR_MESSAGE_LIMIT = 500
 
 
@@ -211,9 +211,7 @@ def _classify(exc: BaseException) -> tuple[str, str]:
 
 def _safe_message(exc: BaseException) -> str:
     """The error as recorded: single line, bounded, nothing key-shaped (hard rule 3)."""
-    text = " ".join(str(exc).split())
-    text = _KEY_SHAPED.sub("[REDACTED]", text)
-    return text[:_ERROR_MESSAGE_LIMIT]
+    return runs.redact(" ".join(str(exc).split()))[:_ERROR_MESSAGE_LIMIT]
 
 
 def chunk_pages(chunk: dict, pdf_to_label: dict[int, str | None]) -> list[str]:
