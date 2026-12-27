@@ -22,6 +22,7 @@ code differ, the code and the later plans (`PLAN_V3`–`V6`) and ADRs say what e
 ```
 config.py               the one settings object; the only place that reads the environment
 ask.py                  the pipeline: retrieve, call_model, validate, render, run_query
+answer.py               the answer contract: schema, shown fields, handle and page rules, validation (ADR 0020)
 ingest.py, layout.py    extraction and chunking; layout measurement for uploaded theses
 upload.py, audit.py, identity.py, documents.py   the thesis library (PLAN_V4)
 app.py, main.py         shells: Streamlit web UI, interactive loop

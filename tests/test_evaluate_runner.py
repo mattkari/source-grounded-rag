@@ -259,8 +259,9 @@ def test_a_payload_that_validation_cannot_read_is_malformed_output(harness):
     record = harness.run().records[0]
 
     assert (record["outcome"], record["error_stage"], record["error_type"]) == (
-        "malformed_output", "validation", "TypeError",
+        "malformed_output", "validation", "SchemaViolation",
     )
+    assert record["result"]["limitations"] == "FIXTURE: a string where a list belongs"      # kept as it came
 
 
 def test_a_pipeline_that_exits_the_process_is_recorded_as_a_provider_error(harness):
@@ -289,7 +290,7 @@ def test_an_embedding_failure_is_a_provider_error_at_the_retrieval_stage(harness
     (RuntimeError("FIXTURE provider outage"), "provider_error (generation: RuntimeError)"),
     (SystemExit("FIXTURE: model declined the request"), "provider_error (generation: SystemExit)"),
     (json.JSONDecodeError("Expecting value", "FIXTURE not json", 0), "malformed_output (generation: JSONDecodeError)"),
-    ({**GROUNDED, "limitations": "FIXTURE: a string"}, "malformed_output (validation: TypeError)"),
+    ({**GROUNDED, "limitations": "FIXTURE: a string"}, "malformed_output (validation: SchemaViolation)"),
 ])
 def test_a_question_that_fails_after_retrieval_keeps_its_passages_and_counts_towards_recall(harness, failure, outcome):
     """Retrieval had done its work before the model failed, so it is measured (ADR 0018)."""

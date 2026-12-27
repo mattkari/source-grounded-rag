@@ -116,19 +116,21 @@ def block_reason(outcome: ask.QueryOutcome | None, error: str | None = None) -> 
     if outcome.failures:
         return "validation failed: " + "; ".join(outcome.failures)
     result = outcome.result
+    # A draft saved before answers were held to their shape may not be readable at all (ADR 0020).
+    unreadable = ask.shape_problems(result)
+    if unreadable:
+        return "the answer could not be read: " + "; ".join(unreadable)
     # Checked again here, not only when the draft was made: a record saved before
     # this check existed says it passed (ADR 0006).
-    joined = ask.malformed_handles(" ".join(
-        [result.get("answer") or "", *result.get("limitations", []), *result.get("ai_interpretation", [])]))
+    joined = ask.malformed_handles(" ".join(ask.texts(result)))
     if joined:
         return f"validation failed: malformed_handle: {joined} is not a single [En] marker; one handle per bracket"
-    if result.get("evidence_sufficiency") == "insufficient" or result.get("answer") is None:
+    if ask.is_refusal(result):
         return INSUFFICIENT
     form = checks.prose_failures(result)
     if form:
         return "article check failed: " + "; ".join(form)
-    texts = [result["answer"], *result.get("limitations", []), *result.get("ai_interpretation", [])]
-    if any(_TABLE_LINE.search(text) for text in texts):
+    if any(_TABLE_LINE.search(text) for text in ask.texts(result)):
         return "the draft contains a table, which the article format does not allow"
     return None
 

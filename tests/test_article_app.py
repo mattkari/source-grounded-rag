@@ -1128,3 +1128,19 @@ def test_a_model_that_fails_is_shown_and_recorded_and_no_other_is_tried(view, tw
 
     assert asked == ["fixture-other"] and record["model"] == "fixture-other" and record["evidence"]
     assert "RuntimeError: FIXTURE no such model" in all_text(view) and "Model: `fixture-other`" in all_text(view)
+
+
+# --- an answer that cannot be read (ADR 0020) ----------------------------------------
+
+
+def test_an_answer_that_cannot_be_read_is_an_error_on_the_page_not_a_crash(view, monkeypatch):
+    """Both a fresh one and one already in the log, which the page rebuilds every time."""
+    asked_outside("FIXTURE an old unreadable one?", [settings.document_id],
+                  outcome=ask.QueryOutcome("", {"answer": "FIXTURE half"}, [], [], "fixturehash"))
+    monkeypatch.setattr(ask, "call_model", lambda question, items: ({**REFUSAL, "evidence_sufficiency": "probably"}, "h"))
+    ask_on(ask_view(view), "FIXTURE a fresh unreadable one?")
+    text = all_text(view)
+
+    assert text.count("SchemaViolation: ") == 2 and "FIXTURE half" not in text
+    assert "FIXTURE an old unreadable one?" in text and "FIXTURE a fresh unreadable one?" in text
+    assert [label[0] for label in sidebar_labels(view)] == ["•", "•"]

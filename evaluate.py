@@ -52,12 +52,12 @@ import argparse
 import csv
 import hashlib
 import json
-import re
 import sys
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
 
+import answer
 import ask
 import runs
 from config import ROOT, settings
@@ -91,11 +91,6 @@ CONDITION_NOTES = {
     BASELINE_NO_RAG: "no evidence was retrieved; the model saw the same prompt with an empty evidence block",
 }
 NOT_APPLICABLE = "no retrieval in this condition"
-
-# A page reference written in prose: "p. 3", "pp. 12–14", "page 7". Arabic
-# numbers only — roman numerals would match ordinary words.
-_PAGE_REFERENCE = re.compile(r"\b(?:pp?\.|pages?)\s*(\d{1,4})(?:\s*[–-]\s*(\d{1,4}))?", re.IGNORECASE)
-_MODEL_TEXT_FIELDS = ("answer", "limitations", "ai_interpretation", "unsupported_by_evidence")
 
 _ERROR_MESSAGE_LIMIT = 500
 
@@ -138,46 +133,6 @@ def _refuse(message: str, stream) -> RunResult:
 # ---------------------------------------------------------------------------
 # One question
 # ---------------------------------------------------------------------------
-
-
-def _schema_problems(value: object, schema: dict, where: str = "result") -> list[str]:
-    """Check a payload against `ask.ANSWER_SCHEMA`. Supports exactly the JSON
-    Schema keywords that schema uses, so the contract is defined in one place."""
-    if "anyOf" in schema:
-        if any(not _schema_problems(value, option, where) for option in schema["anyOf"]):
-            return []
-        return [f"{where}: matches none of the allowed types"]
-
-    kind = schema.get("type")
-    if kind == "null":
-        return [] if value is None else [f"{where}: expected null"]
-    if kind == "string":
-        if not isinstance(value, str):
-            return [f"{where}: expected a string"]
-        if "enum" in schema and value not in schema["enum"]:
-            return [f"{where}: not one of {schema['enum']}"]
-        return []
-    if kind == "array":
-        if not isinstance(value, list):
-            return [f"{where}: expected an array"]
-        problems: list[str] = []
-        for index, element in enumerate(value):
-            problems += _schema_problems(element, schema.get("items", {}), f"{where}[{index}]")
-        return problems
-    if kind == "object":
-        if not isinstance(value, dict):
-            return [f"{where}: expected an object"]
-        problems = [f"{where}: missing `{name}`" for name in schema.get("required", []) if name not in value]
-        properties = schema.get("properties", {})
-        if schema.get("additionalProperties") is False:
-            extra = sorted(str(name) for name in value if name not in properties)
-            if extra:
-                problems.append(f"{where}: {len(extra)} unexpected field(s)")
-        for name, subschema in properties.items():
-            if name in value:
-                problems += _schema_problems(value[name], subschema, f"{where}.{name}")
-        return problems
-    return []
 
 
 def _classify(failed: ask.QuestionFailed) -> str:
@@ -253,12 +208,10 @@ def _retrieved(items: list, pdf_to_label: dict) -> list[dict]:
 def _cited(result: dict, items: list, pdf_to_label: dict) -> tuple[list[dict], list[str]]:
     """Citations as the renderer resolves them: handles in the model's prose,
     pages from the chunk. A page number the model wrote is never read here."""
-    order = ask.assign_order(result, items)
-    by_handle = {item.handle: item for item in items}
     citations, pages = [], []
-    for handle, _ in sorted(order.items(), key=lambda pair: pair[1]):
-        labels = cited_chunk_pages(by_handle[handle].chunk, pdf_to_label)
-        citations.append({"handle": handle, "chunk_id": by_handle[handle].chunk["chunk_id"], "pages": labels})
+    for _, item in answer.read(result, items).notes:
+        labels = cited_chunk_pages(item.chunk, pdf_to_label)
+        citations.append({"handle": item.handle, "chunk_id": item.chunk["chunk_id"], "pages": labels})
         pages += [label for label in labels if label not in pages]
     return citations, pages
 
@@ -272,15 +225,12 @@ def extract_page_claims(result: dict, printed_labels) -> list[dict]:
     """
     claims: list[dict] = []
     seen: set[str] = set()
-    for name in _MODEL_TEXT_FIELDS:
-        value = result.get(name)
-        texts = [value] if isinstance(value, str) else [t for t in value or [] if isinstance(t, str)]
-        for text in texts:
-            for match in _PAGE_REFERENCE.finditer(text):
-                for label in match.groups():
-                    if label is not None and label not in seen:
-                        seen.add(label)
-                        claims.append({"label": label, "exists": label in printed_labels})
+    for text in answer.texts(result, answer.PRINTED_FIELDS):
+        for match in answer.PAGE_CLAIM_RE.finditer(text):
+            for label in match.groups():
+                if label is not None and label not in seen:
+                    seen.add(label)
+                    claims.append({"label": label, "exists": label in printed_labels})
     return claims
 
 
@@ -328,6 +278,7 @@ def evaluate_question(
         if not baseline and failed.stage != ask.RETRIEVAL:
             # Retrieval had done its work, so it is measured (ADR 0018).
             record["retrieved"] = _retrieved(failed.items, pdf_to_label)
+        record["result"] = failed.result          # what came back instead of an answer, kept verbatim
         return record
 
     record["prompt_sha256_12"] = outcome.prompt_hash
@@ -336,14 +287,6 @@ def evaluate_question(
     record["retrieved"] = None if baseline else _retrieved(outcome.items, pdf_to_label)
     record["validation_failures"] = list(outcome.failures)
     record["result"] = outcome.result
-
-    problems = _schema_problems(outcome.result, ask.ANSWER_SCHEMA)
-    if problems:
-        record["outcome"] = metrics.MALFORMED
-        record["error_stage"] = "validation"
-        record["error_type"] = "SchemaViolation"
-        record["error_message"] = "; ".join(problems)[:_ERROR_MESSAGE_LIMIT]
-        return record
 
     record["outcome"] = metrics.COMPLETED
     record["evidence_sufficiency"] = outcome.result["evidence_sufficiency"]

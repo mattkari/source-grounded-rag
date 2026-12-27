@@ -64,6 +64,12 @@ def error_text(exc: BaseException, limit: int | None = None) -> str:
     return f"{type(exc).__name__}: {redact(' '.join(str(exc).split()))[:limit]}"
 
 
+def _raw_result(error: BaseException | None) -> object:
+    """What the model returned in place of an answer, or {} if it returned nothing."""
+    result = getattr(error, "result", None)
+    return {} if result is None else result
+
+
 def record(
     *,
     question: str,
@@ -104,7 +110,7 @@ def record(
             {"handle": i.handle, "chunk_id": i.chunk["chunk_id"], "score": float(i.score)}
             for i in items
         ],
-        "result": outcome.result if outcome else {},
+        "result": outcome.result if outcome else _raw_result(error),
         "validation_failures": list(outcome.failures) if outcome else [],
     }
     if len(manifests) > 1:
@@ -224,9 +230,13 @@ def rehydrate(record: dict, chunks: list[dict], document=None, sources: list | N
 def as_outcome(record: dict, chunks: list[dict], document=None, sources: list | None = None):
     """A stored record rendered through the same path as a live answer.
 
-    Returns (QueryOutcome, unresolved_chunk_ids).
+    Returns (QueryOutcome, unresolved_chunk_ids). Raises `ask.SchemaViolation` if what
+    was recorded cannot be read as an answer. The recorded verdict is returned as it
+    stands and never judged again (ADR 0020).
     """
     import ask
+
+    ask.require_shape(record["result"])
 
     items, unresolved = rehydrate(record, chunks, document, sources)
     outcome = ask.QueryOutcome(
