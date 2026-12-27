@@ -187,13 +187,12 @@ def test_a_question_of_one_document_is_sent_and_recorded_exactly_as_before(fixtu
     vectors, chunks, manifest = ask.load_index()
 
     outcome = ask.run_query(QUESTION, vectors, chunks)
-    record = runs.append(question=QUESTION, result=outcome.result, items=outcome.items, failures=outcome.failures,
-                         prompt_hash=outcome.prompt_hash, manifest=manifest)
+    record = runs.record(question=QUESTION, manifests=[manifest], shell=runs.WEB, outcome=outcome)
 
     assert model.calls[0]["kwargs"] == {}                                           # no instruction of any kind
     assert outcome.collection_prompt_hash is None
     assert [item.document for item in outcome.items] == [None] * ask.settings.top_k
-    assert sorted(record) == ["corpus_text_sha256", "document_id", "embedding_model", "evidence", "model",
+    assert sorted(record) == ["asked_from", "corpus_text_sha256", "document_id", "embedding_model", "evidence", "model",
                               "prompt_sha256_12", "provider", "question", "result", "schema_version", "timestamp",
                               "validation_failures"]
     assert all(sorted(entry) == ["chunk_id", "handle", "score"] for entry in record["evidence"])
@@ -216,12 +215,7 @@ def test_a_collection_run_records_its_sources_and_is_reread_under_each_ones_iden
     monkeypatch.setattr(runs, "settings", dataclasses.replace(runs.settings, runs_path=tmp_path / "runs.jsonl"))
     outcome = ask.run_query(QUESTION, None, None, collection=two)
 
-    record = runs.append(
-        question=QUESTION, result=outcome.result, items=outcome.items, failures=outcome.failures,
-        prompt_hash=outcome.prompt_hash, manifest=two[0].manifest,
-        collection={"document_ids": [s.document.document_id for s in two], "prompt": ask.COLLECTION_PROMPT,
-                    "prompt_sha256_12": outcome.collection_prompt_hash,
-                    "per_source_passages": ask.settings.per_source_passages})
+    record = runs.record(question=QUESTION, manifests=[s.manifest for s in two], shell=runs.WEB, outcome=outcome)
     stored = json.loads((tmp_path / "runs.jsonl").read_text(encoding="utf-8"))
 
     assert stored == record and "FIXTURE passage:" not in json.dumps(stored["evidence"])
@@ -265,8 +259,8 @@ def test_the_command_line_asks_several_sources_when_several_are_named(two, monke
         code = ask.main(["--document", "thesis-fixture", "--document", "article-fixture", "--json", QUESTION])
     printed = json.loads(out.getvalue())
 
-    assert code == 0 and printed["document_ids"] == ["thesis-fixture", "article-fixture"]
-    assert printed["collection_prompt_sha256_12"] == ask.collection_prompt()[1]
+    assert code == 0 and printed["collection"]["document_ids"] == ["thesis-fixture", "article-fixture"]
+    assert printed["collection"]["prompt_sha256_12"] == ask.collection_prompt()[1]
     assert {entry["chunk_id"].split("::")[0] for entry in printed["evidence"]} == {"thesis-fixture", "article-fixture"}
 
     model.calls.clear()

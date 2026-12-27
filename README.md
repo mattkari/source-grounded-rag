@@ -37,7 +37,7 @@ streamlit run app.py                              # web chat UI (conference demo
 python main.py                                    # interactive question loop
 python ask.py "<question>"                        # single question
 python ask.py --verbose-provenance "<question>"   # + chunk ids and verbatim passages
-python ask.py --json "<question>"                 # raw run record for evaluation
+python ask.py --json "<question>"                 # print the run record that was logged
 ```
 
 `ask.py`, `main.py` and `app.py` are three shells over one pipeline — `ask.run_query()`. Retrieval,
@@ -195,18 +195,22 @@ For scripted use, evaluation runs and quick checks.
 python ask.py "What does the thesis say about the role of transparency in corporate governance?"
 python ask.py --verbose-provenance "<question>"   # chunk ids + verbatim passages under each footnote
 python ask.py -k 8 "<question>"                   # retrieve 8 passages instead of the default 5
-python ask.py --json "<question>"                 # raw run record instead of prose
+python ask.py --json "<question>"                 # the logged run record instead of prose
 ```
 
 The default output is the rendered answer with numbered footnotes resolving to chapter, section and
 printed pages. `--verbose-provenance` adds the chunk id and the verbatim retrieved passage under
 each footnote — use it when you need to check an answer against the source by eye.
 
-`--json` emits the full run record: question, generation model, embedding model, prompt hash, corpus
+Every question asked here or in `main.py` is written to the run log (`runs/runs.jsonl`), marked with
+the command that asked it, and appears in the web UI's history of that document.
+
+`--json` prints the record that was logged: question, generation model, embedding model, prompt hash, corpus
 text hash, every retrieved handle with its chunk id and score, the structured result and any
 validation failures. That is the form to keep as evidence of a run.
 
-**Exit codes:** `0` when the answer passed validation, `1` when it did not. A validation failure is
+**Exit codes:** `0` when the answer passed validation, `1` when it did not or when the question
+failed; a failed question is recorded with its error. A validation failure is
 a recorded research result, never a silent retry — the failed checks are printed under a
 `VALIDATION FAILED` banner, and the answer is not certified as source-grounded.
 

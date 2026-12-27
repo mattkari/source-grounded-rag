@@ -980,3 +980,71 @@ def test_a_collection_conversation_is_rebuilt_from_disk_with_each_sources_identi
 def test_with_one_document_the_ask_view_offers_no_such_choice(view):
     ask_view(view)
     assert not any(c.label.startswith("Ask all ") for c in view.checkbox)
+
+
+# --- questions asked outside the page (ADR 0017) -------------------------------------
+
+
+def asked_outside(question, document_ids, shell=runs.ASK, **what):
+    """A question another shell put in the run log."""
+    what = what or {"outcome": ask.QueryOutcome(question, REFUSAL, [], [], "fixturehash")}
+    return runs.record(question=question, manifests=[{"document_id": i} for i in document_ids], shell=shell, **what)
+
+
+def sidebar_labels(view):
+    return [b.label for b in view.sidebar.button]
+
+
+def test_a_command_line_question_joins_the_conversation_labelled_even_while_the_page_is_open(view):
+    ask_view(view)
+    view.chat_input[0].set_value("FIXTURE-A asked on the page?")
+    view.run()
+    assert "Asked on the command line" not in all_text(view)
+
+    asked_outside("FIXTURE asked from a shell?", [settings.document_id])
+    asked_outside("FIXTURE asked and failed?", [settings.document_id], runs.MAIN, error=RuntimeError("FIXTURE outage"))
+    view.run()
+    text = all_text(view)
+
+    assert not view.exception
+    assert "FIXTURE-A asked on the page?" in text and "FIXTURE asked from a shell?" in text
+    assert "Asked on the command line (`ask.py`)" in text and "Asked on the command line (`main.py`)" in text
+    assert "RuntimeError: FIXTURE outage" in text
+    assert [("command line" in label) for label in sidebar_labels(view)] == [True, True, False]       # newest first
+    assert text.count("FIXTURE-A asked on the page?") == 1
+
+
+def test_every_several_source_question_is_shown_with_the_sources_it_searched(view, second_source):
+    """In any order, and also when one of its sources has since been removed."""
+    asked_outside("FIXTURE the other way round?", [second_source.document_id, settings.document_id])
+    asked_outside("FIXTURE with one now gone?", [settings.document_id, "article-removed"])
+    ask_view(view)
+    assert "FIXTURE the other way round?" not in all_text(view)          # not the first source's own conversation
+
+    next(c for c in view.checkbox if c.label == "Ask all 2 ready sources at once").check()
+    view.run()
+    text = all_text(view)
+
+    assert not view.exception and "FIXTURE with one now gone?" in text
+    assert f"Sources searched: {second_source.short_title}; {settings.document_short_title}" in text
+    assert f"Sources searched: {settings.document_short_title}; article-removed (no longer in the library)" in text
+
+
+def test_an_answer_that_could_not_be_saved_is_still_shown_and_says_so(view, tmp_path, monkeypatch):
+    blocked = tmp_path / "a-file"
+    blocked.write_text("FIXTURE")
+    monkeypatch.setattr(runs, "settings", dataclasses.replace(runs.settings, runs_path=blocked / "runs.jsonl"))
+    ask_view(view)
+    view.chat_input[0].set_value("FIXTURE-A asked on the page?")
+    view.run()
+
+    assert not view.exception and "FIXTURE the ledger says one thing" in all_text(view)
+    assert "This answer could not be saved to the query history" in all_text(view)
+
+
+def test_a_reopened_answer_names_the_model_that_gave_it(view, monkeypatch):
+    monkeypatch.setattr(runs, "settings", dataclasses.replace(runs.settings, llm_model="fixture-older-model"))
+    asked_outside("FIXTURE asked last month?", [settings.document_id])
+    ask_view(view)
+
+    assert "generation model `fixture-older-model`" in all_text(view)

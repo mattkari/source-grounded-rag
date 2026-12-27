@@ -16,6 +16,7 @@ import argparse
 import sys
 
 import ask
+import runs
 from config import settings
 
 EXIT_WORDS = {"exit", "quit", "q", ":q", "\\q"}
@@ -55,6 +56,13 @@ def read_question(prompt: str = "> ") -> str | None:
     except KeyboardInterrupt:
         print("\n(interrupted)")
         return None
+
+
+def keep(question: str, manifest: dict, **what) -> None:
+    """Write the question to the run log, and say so if that fails (ADR 0017)."""
+    problem = runs.write_problem(runs.record(question=question, manifests=[manifest], shell=runs.MAIN, **what))
+    if problem:
+        print(f"!! this question could not be saved to the run log: {problem}", file=sys.stderr)
 
 
 def main() -> int:
@@ -128,9 +136,11 @@ def main() -> int:
             continue
         except (Exception, SystemExit) as exc:  # provider error, refusal, malformed output, network
             # Never swallow a failure: report it and keep the loop usable.
-            print(f"\n!! query failed: {type(exc).__name__}: {exc}\n", file=sys.stderr)
+            keep(question, manifest, error=exc)
+            print(f"\n!! query failed: {runs.error_text(exc)}\n", file=sys.stderr)
             continue
 
+        keep(question, manifest, outcome=outcome)
         asked += 1
         print()
         print(outcome.rendered(verbose))

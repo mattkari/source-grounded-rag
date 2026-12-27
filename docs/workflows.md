@@ -48,7 +48,7 @@ flowchart TD
 | Validate the answer | check | `ask.validate` |
 | Shown as not grounded; recorded, not retried | no model | the researcher |
 | Render: pages from stored provenance | no model | `ask.render`, `ask.page_phrase` |
-| Record the run | no model | `runs.append` |
+| Record the run | no model | `runs.record` |
 
 ## Drafting an article
 
